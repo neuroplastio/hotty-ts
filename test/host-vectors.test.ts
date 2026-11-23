@@ -1,6 +1,5 @@
-// The test host checks commands, inspections, keys and menu steps
-// (SDK.md §4.4). Named clicks set focus in the menu-key vectors. Hit
-// testing, fit geometry and other layout-dependent steps need a renderer.
+// The test host checks the signed vectors using supplied pointer geometry
+// and measurements for vectors that ask a document to fit.
 
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
@@ -9,8 +8,9 @@ import { fileURLToPath } from "node:url";
 
 import { Decoder, encode, Float, unpack, type Event, type Reply } from "../src/index.ts";
 import { pack, readBody, type Type } from "../src/msgpack.ts";
-import { Host, HostError } from "../src/test/index.ts";
+import { Host } from "../src/test/index.ts";
 import { describe, test } from "./harness.ts";
+import { VectorPointer, vectorRows } from "./vector-geometry.ts";
 
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
 type Any = any;
@@ -67,14 +67,7 @@ function checkEvents(at: string, got: Event[], want: Any[]) {
     if (w.detail === undefined) return;
     // The detail, each value of its type: a float is not an int.
     const detail = g.message.payload.length > 0 ? unpack(g.message.payload, { floats: true }) : null;
-    let expect = w.detail;
-    // This host lays nothing out, so it knows no element's area.
-    if (expect !== null && typeof expect === "object" && !Array.isArray(expect)) {
-      expect = { ...expect };
-      delete expect.area;
-      if (Object.keys(expect).length === 0 && detail === null) return;
-    }
-    assert.deepEqual(detail, expect, `${at}: event ${j} detail`);
+    assert.deepEqual(detail, w.detail, `${at}: event ${j} detail`);
   });
 }
 
@@ -116,38 +109,29 @@ function checkMenu(h: Host, i: number, st: Any) {
 describe("host vectors", () => {
   for (const v of data.vectors) {
     const skip = requires(v).find((r) => !implements_.has(r));
-    const pointer = v.steps.some((st: Any) => st.pointer || st.touch);
-    // These primary clicks have named targets and no cell-dependent
-    // effects. They establish the focus tested by the following keys.
-    const menuClicks = requires(v).includes("menu-key");
-    const keys = !pointer || menuClicks;
-    // The fit vectors size a document by the cell, which this host does not
-    // lay out: it estimates the rows.
-    const fits = v.steps.some((st: Any) => st.send?.f === "1");
-    // A vector whose every check is in steps the runner does not run (the
-    // pointer, keys it does not press) is skipped, not passed.
-    const checks = v.steps.some(
-      (st: Any) =>
-        st.inspect || st.menu || (st.send && (st.reply !== undefined || (st.events !== undefined && keys && !fits))) || (keys && st.key !== undefined),
-    );
-    (checks && !skip ? test : test.skip)(v.name, () => {
-      const h = new Host({ lenient: true });
-      let point: { surface: string; id: string } | undefined;
+    (skip ? test.skip : test)(v.name, () => {
+      const pointer = new VectorPointer();
+      const h: Host = new Host({ lenient: true, autoRows: (surface) => vectorRows(h, surface) });
       v.steps.forEach((st: Any, i: number) => {
-        if (menuClicks && st.pointer) {
+        if (st.pointer) {
           h.take();
-          if (st.pointer === "move") {
-            assert.equal(typeof st.at, "string", `step ${i}: named target`);
-            point = { surface: st.s, id: st.at };
-          } else if (st.pointer === "down") {
-            assert.ok(point, `step ${i}: move before down`);
-            assert.equal(st.button ?? 0, 0, `step ${i}: primary click`);
-            try {
-              h.click(point.surface, point.id, st.keys);
-            } catch (e) {
-              if (!(e instanceof HostError) || e.code !== "no-report") throw e;
-            }
-          } else assert.equal(st.pointer, "up", `step ${i}: pointer step`);
+          switch (st.pointer) {
+            case "move":
+              pointer.move(h, st.s, st.at);
+              h.pointerMove(pointer.hit(h), st.keys);
+              break;
+            case "leave":
+              pointer.leave();
+              h.pointerMove(pointer.hit(h), st.keys);
+              break;
+            case "down":
+              h.pointerDown(pointer.hit(h), st.button, st.keys);
+              break;
+            case "up":
+              h.pointerUp(pointer.hit(h), st.button, st.keys, st.count);
+              break;
+            default: assert.fail(`step ${i}: unsupported pointer step ${st.pointer}`);
+          }
           if (st.events !== undefined) checkEvents(`step ${i} (${st.pointer})`, sent(h).events, st.events);
           return;
         }
@@ -156,7 +140,7 @@ describe("host vectors", () => {
           return;
         }
         if (st.key !== undefined) {
-          if (keys) checkKey(h, i, st);
+          checkKey(h, i, st);
           return;
         }
         if (st.inspect) {
@@ -182,14 +166,15 @@ describe("host vectors", () => {
           h.write(st.write);
           return;
         }
-        if (!st.send) return; // a pointer or touch step
+        assert.ok(st.send, `step ${i}: unsupported step`);
         h.take();
         // A body is msgpack written from JSON: a number with a fraction is a float.
         h.write(encode(vectorControl(st.send), payload(st)));
         const { replies: got, events: made } = sent(h);
-        // The events a command makes, in a vector with no pointer, whose
-        // events this host cannot make.
-        if (st.events !== undefined && keys && !fits) checkEvents(`step ${i}`, made, st.events);
+        if (st.send.a === "doc" && st.payload !== undefined) pointer.document(st.send.s, st.payload);
+        const placed = h.surface(st.send.s);
+        if ((st.send.a === "doc" || st.send.a === "place") && placed?.placed && pointer.hasGeometry(placed)) pointer.prepare(h, placed);
+        if (st.events !== undefined) checkEvents(`step ${i}`, made, st.events);
         if (st.reply === undefined) return;
         if (st.reply === null) {
           assert.equal(got.length, 0, `step ${i}: a reply where none is due`);
@@ -215,8 +200,6 @@ describe("host vectors", () => {
           }
           for (const [k, val] of Object.entries(body)) assert.deepEqual(have?.[k], val === null ? undefined : val, `step ${i}: body ${k} (${hex})`);
         }
-        // The host lays nothing out: the rows it gives r=auto are an estimate.
-        if (st.send.a === "place" && (st.send.r === undefined || st.send.r === "auto")) delete want.r;
         for (const [k, val] of Object.entries(want)) {
           const g = k === "code" ? r.code : k === "detail" ? r.detail : r.message.get(k);
           // null: the reply must not have the key.

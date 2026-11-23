@@ -110,6 +110,11 @@ export function editingHost(n: Element): boolean {
 
 export function focusable(n: Element, program = false): boolean {
   if (closest(n, (el) => attr(el, "inert") !== undefined || attr(el, "hidden") !== undefined)) return false;
+  if (closest(parentOf(n) ?? undefined, (el) => {
+    if (el.tagName !== "details" || attr(el, "open") !== undefined) return false;
+    const summary = el.childNodes.find((child) => tag(child) === "summary");
+    return !summary || !closest(n, (ancestor) => ancestor === summary);
+  })) return false;
   if (control(n) || n.tagName === "button") {
     if (attr(n, "disabled") !== undefined) return false;
     const disabledFieldset = closest(n, (el) => {
@@ -252,12 +257,13 @@ export class Surface {
    * lays nothing out, so a click or a press reports these as its area.
    */
   areas: Map<string, Area> = new Map();
+  elementAreas: WeakMap<Element, Area> = new WeakMap();
 
   // The controls' state, which the user changes and the program's
   // attributes set (SPEC §6.2): a control's value, a box's checked.
   values: Map<Node, string> = new Map();
   checked: Map<Node, boolean> = new Map();
-  edited: Set<Node> = new Set(); // text controls edited since their last commit
+  edited: Map<Node, string> = new Map(); // value before the first edit since the last commit
   revs: Map<Node, number> = new Map(); // controls' revisions, the user's changes counted (SPEC §6.4); absent is 0
   fields: Map<Node, Field> = new Map(); // text fields' carets and selections, once keys edit them
   focusedNode: Element | undefined;
@@ -273,7 +279,7 @@ export class Surface {
     this.doc = parse(markup);
     this.values = new Map();
     this.checked = new Map();
-    this.edited = new Set();
+    this.edited = new Map();
     this.revs = new Map();
     this.fields = new Map();
     this.focusedNode = undefined;

@@ -33,6 +33,7 @@ import {
   touch,
   TOUCH_MAX,
   type TouchArea,
+  unattr,
   unpack,
   withdrawLate,
 } from "../src/index.ts";
@@ -1083,4 +1084,93 @@ describe("Host 0.9 buttons", () => {
     assert.equal(h.key("context_menu"), true);
     assert.deepEqual(sent(h), ["\x1b[21;2~", 'ev contextmenu t=k {"area":{"c":1,"r":1,"w":4,"h":1}}']);
   });
+});
+
+test("held drags swallow the primary click and press helpers", () => {
+  const { h } = surface('<button id=b data-on="drag aux click">b</button>');
+  h.write(place("s", { cols: 20, rows: 2, press: true }));
+  h.dragStart("s", "b", 1, 0, [], BUTTON_MIDDLE);
+  h.press("s", "b");
+  h.click("s", "b");
+  assert.deepEqual(h.events().map((e) => e.kind), ["dragstart"]);
+  h.dragEnd("b", 1, 0);
+  h.click("s", "b");
+  assert.deepEqual(h.events().map((e) => e.kind), ["dragstart", "dragend", "press", "focus", "click"]);
+});
+
+test("a cancelled drag still swallows other buttons until they are all released", () => {
+  const { h } = surface('<b id=b data-on="drag aux click">b</b>');
+  const at = { surface: "s", target: "b", x: 1.5, y: 0.5 };
+  h.pointerDown(at, BUTTON_MIDDLE);
+  h.pointerMove({ ...at, x: 3.5 });
+  h.pointerDown(at);
+  h.pointerCancel();
+  h.pointerUp(at, BUTTON_MIDDLE);
+  h.pointerDown(at, BUTTON_FORWARD);
+  h.pointerUp(at);
+  h.pointerUp(at, BUTTON_FORWARD);
+  assert.deepEqual(h.events().map((e) => [e.kind, e.target]), [["dragstart", "b"], ["dragend", ""]]);
+  h.pointerDown(at, BUTTON_MIDDLE);
+  h.pointerUp(at, BUTTON_MIDDLE);
+  assert.equal(h.events().at(-1)?.kind, "auxclick");
+});
+
+test("stepped secondary gestures use the negotiated event and retain an id-less link's area", () => {
+  const { h } = surface('<a href="next" data-on="secondary contextmenu aux"><b id=child>link</b></a><b id=m data-on="secondary contextmenu">menu</b>');
+  const menu = { surface: "s", target: "m", x: 5.5, y: 0.5 };
+  const link = { surface: "s", target: "child", x: 1.5, y: 0.5 };
+  const area = { c: 0, r: 0, w: 4, h: 1 };
+  h.setLinkArea("s", "next", area);
+  h.write(encode([["a", "q"], ["v", "0.8"]]));
+  h.pointerDown(menu, BUTTON_SECONDARY);
+  h.pointerUp(menu, BUTTON_SECONDARY);
+  h.pointerDown(link, BUTTON_MIDDLE);
+  h.pointerUp(link, BUTTON_MIDDLE);
+  h.write(query(3));
+  h.pointerDown(menu, BUTTON_SECONDARY);
+  h.pointerUp(menu, BUTTON_SECONDARY);
+  h.pointerDown(link, BUTTON_MIDDLE);
+  h.pointerUp(link, BUTTON_MIDDLE);
+  assert.deepEqual(h.events().map((e) => [e.kind, e.target, e.button(), e.c(), e.r(), e.link()?.href, e.area()]), [
+    ["press", "m", BUTTON_SECONDARY, 5, 0, undefined, undefined],
+    ["contextmenu", "m", undefined, 5, 0, undefined, undefined],
+    ["auxclick", "", BUTTON_MIDDLE, 1, 0, "next", area],
+  ]);
+});
+
+test("focus does not restore a field disabled after blur", () => {
+  for (const target of [undefined, "f"]) {
+    const { h, s } = surface("<input id=f><button id=b>b</button>");
+    h.write(focus("s", "f") + blur("s") + delta("s", [attr("f", "disabled", "")]) + focus("s", target));
+    assert.equal(s.focused(), target === undefined ? "b" : "");
+    assert.equal(h.key("x"), false);
+    assert.equal(s.value("f"), "");
+  }
+});
+
+test("Alt-primary returns the keyboard in 0.8 and 0.9", () => {
+  for (const version of ["0.8", "0.9"]) {
+    const { h, s } = surface("<input id=f><b id=b>b</b>");
+    h.write(encode([["a", "q"], ["v", version]]) + place("s", { cols: 20, rows: 2, press: true }) + focus("s", "f"));
+    h.press("s", "b", ["alt"]);
+    assert.deepEqual(h.events().map((e) => e.kind), ["blur"]);
+    assert.equal(h.key("x"), false);
+    assert.equal(s.value("f"), "");
+  }
+});
+
+test("closing details commits focus outside the first summary subtree", () => {
+  const { h, s } = surface('<details id=d open><summary><input id=first></summary><summary><input id=second></summary><input id=f></details>');
+  h.write(focus("s", "f"));
+  h.key("x");
+  h.write(delta("s", [unattr("d", "open")]));
+  assert.deepEqual(h.events().map((e) => [e.kind, e.target, e.value()]), [["change", "f", "x"]]);
+  assert.equal(h.key("y"), false);
+  h.write(focus("s", "first"));
+  assert.equal(s.focused(), "first");
+  h.write(focus("s", "second"));
+  assert.equal(s.focused(), "first");
+  h.key("z");
+  assert.equal(s.value("first"), "z");
+  assert.equal(s.value("second"), "");
 });

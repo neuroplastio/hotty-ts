@@ -325,22 +325,19 @@ hotty when one is at hand (`HOTTY_DIR`, by default `../../hotty/main`).
   `keys`, `keymap` and `edit` all run, and none is skipped: the runner
   declares every `requires`. Characters are grapheme clusters, from
   `Intl.Segmenter`, which Node and Bun both have (`graphemes`).
-- **Host section.** The test host runs the commands, the inspections, the
-  keys, the menu steps and the writes of the host vectors (`Host.key`,
-  `Host.shown`, `Host.pick`), and keeps the touch areas a program sends for
-  each screen (`Host.touchAreas`). It declares `speaks-0.8`.
-  Use `Host.contextMenu` for a pointer's context menu, `Host.key` for
-  the menu key, `Host.auxClick` for a press and release, and the optional
-  button on `Host.dragStart` or `Host.dragStartStep` for a drag. A
-  negotiated 0.8 session reports the secondary gesture as `press`.
+- **Host section.** The runner checks all host vectors whose `requires`
+  it supports, including `speaks-0.8`. Geometry fixtures supply pointer
+  hits and measurements for placements that fit their contents.
+  Use `Host.pointerDown`, `pointerMove` and `pointerUp` to test a held
+  gesture. Supply the hit target and coordinates in surface cells.
+  `Host.contextMenu` and `Host.auxClick` play single gestures, and
+  `Host.setLinkArea` supplies geometry for a link without an id.
+  A negotiated 0.8 session reports the secondary gesture as `press`.
   The host keeps each control's `rev` and text selection, takes `a=field`
-  and sends `caret`. Focus fixup keeps the keyboard on the surface.
-  It commits edits of a field still in the document with `change`.
-  The test host lays nothing out (SDK.md §4.4). Its runner skips
-  `layout` and other requirements it lacks, and checks host-vector
-  steps that can run without layout. In program tests, supply pointer
-  targets and optional element areas explicitly. The test host estimates
-  `r=auto`; `hit` returns an empty target.
+  and sends `caret`. Focus fixup keeps the keyboard on the surface and
+  commits an edited field still in the document if its value changed.
+  The test host estimates `r=auto` unless the test supplies an
+  `autoRows` callback, and `hit` returns an empty target (SDK.md §4.4).
   An event's detail is compared each value of its type: the vectors' floats
   are read as `Float`s, as `unpack` gives a body's. A reply's `types` is
   checked by reading its body as that type, as `Reply` and `Caps` read one,

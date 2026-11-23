@@ -156,6 +156,23 @@ export interface HostOptions {
   autoRows?: (s: Surface, cols: number) => number;
 }
 
+/** A pointer location and the element hit there, supplied by the test. */
+export interface PointerHit {
+  surface?: string;
+  target?: string | El;
+  x: number;
+  y: number;
+}
+
+interface PointerHold {
+  s: Surface;
+  start: El | undefined;
+  aux?: El;
+  button: number;
+  hit: PointerHit;
+  keys: readonly string[];
+}
+
 // A drag in progress: the pointer is its surface's until the release.
 interface Drag {
   s: Surface;
@@ -248,6 +265,9 @@ export class Host implements AsyncIterable<Uint8Array> {
   #created = 0;
   #res = new Map<string, { mime: string; data: Uint8Array }>();
   #keyboard: Surface | undefined; // the surface that has the keyboard
+  readonly #buttons = new Set<number>();
+  #hold: PointerHold | undefined;
+  #clickRun: { el: El; count: number } | undefined;
   #drag: Drag | undefined; // the drag in progress (SPEC §9.1)
   #hovered: Surface | undefined; // the surface the pointer is on
   #alt = false;
@@ -471,6 +491,7 @@ export class Host implements AsyncIterable<Uint8Array> {
       for (const [name, s] of this.#surfaces) {
         if (s.placed && s.alt) {
           if (this.#keyboard === s) this.#keyboard = undefined;
+          this.#cancelPointer(s, false);
           this.#surfaces.delete(name);
         }
       }
@@ -493,6 +514,9 @@ export class Host implements AsyncIterable<Uint8Array> {
     this.#res.clear();
     this.#keyboard = undefined;
     this.#prefix = undefined;
+    this.#buttons.clear();
+    this.#hold = undefined;
+    this.#clickRun = undefined;
     this.#drag = undefined;
     this.#hovered = undefined;
     this.#caps = { ...this.#caps, v: VERSION };
@@ -633,6 +657,8 @@ export class Host implements AsyncIterable<Uint8Array> {
         return ok;
       }
       if (m.get("s") === undefined) {
+        this.#hold = undefined;
+        this.#drag = undefined;
         this.#surfaces.clear();
         this.#keyboard = undefined;
         return ok;
@@ -672,10 +698,7 @@ export class Host implements AsyncIterable<Uint8Array> {
         s = new Surface(name, markup, ++this.#created);
         this.#surfaces.set(name, s);
       } else {
-        if (this.#drag?.s === s) {
-          if (m.get("d") === "1") this.#drag = undefined; // detached: it reports nothing more
-          else this.#cutDrag(); // a new document ends it
-        }
+        this.#cancelPointer(s, m.get("d") !== "1");
         s.setDoc(markup);
       }
       s.detached = m.get("d") === "1";
@@ -698,7 +721,7 @@ export class Host implements AsyncIterable<Uint8Array> {
       case "place":
         return this.#place(s, m);
       case "hide":
-        if (this.#drag?.s === s) this.#cutDrag();
+        this.#cancelPointer(s, true);
         if (s.placed && this.#keyboard === s) this.#blur(s);
         s.placed = false;
         return ok;
@@ -721,20 +744,20 @@ export class Host implements AsyncIterable<Uint8Array> {
             this.#faultOp = i;
           }
         });
-        if (s.keyb && s.focusedNode && !focusable(s.focusedNode, true)) {
-          this.#commit(s);
+        if (s.focusedNode && !focusable(s.focusedNode, true)) {
+          if (s.keyb) this.#commit(s);
           s.focusedNode = undefined;
         }
         return failed ? err(failed.code, failed.detail) : ok;
       }
       case "del":
         if (this.#keyboard === s) this.#keyboard = undefined;
-        if (this.#drag?.s === s) this.#drag = undefined; // it reports nothing more
+        this.#cancelPointer(s, false);
         this.#surfaces.delete(name);
         return ok;
       case "detach":
         if (this.#keyboard === s) this.#keyboard = undefined; // back to the terminal, with no blur
-        if (this.#drag?.s === s) this.#drag = undefined;
+        this.#cancelPointer(s, false);
         s.detached = true;
         s.keyb = false;
         return ok;
@@ -992,10 +1015,13 @@ export class Host implements AsyncIterable<Uint8Array> {
   // its last commit.
   #commit(s: Surface) {
     const el = s.focusedNode;
-    if (!el || !s.edited.has(el)) return;
+    if (!el) return;
+    const before = s.edited.get(el);
+    if (before === undefined) return;
     s.edited.delete(el);
     const id = attr(el, "id");
-    if (id !== undefined && !s.detached) this.#event(s, "change", id, { value: s.valueOf(el), rev: s.rev(el) });
+    const value = s.valueOf(el);
+    if (value !== before && id !== undefined && !s.detached) this.#event(s, "change", id, { value, rev: s.rev(el) });
   }
 
   #blur(s: Surface) {
@@ -1043,6 +1069,7 @@ export class Host implements AsyncIterable<Uint8Array> {
    * and the pointer is out of its window.
    */
   click(surface: string, id: string, keys: readonly string[] = []): void {
+    if (this.#buttons.size || this.#drag) return;
     const s = this.#target(surface);
     const el = this.#element(s, id);
     if (this.#alt1(s, keys)) return;
@@ -1054,6 +1081,7 @@ export class Host implements AsyncIterable<Uint8Array> {
    * then a click that says it is the second of its run (count 2, SPEC §9).
    */
   doubleClick(surface: string, id: string, keys: readonly string[] = []): void {
+    if (this.#buttons.size || this.#drag) return;
     const s = this.#target(surface);
     const el = this.#element(s, id);
     if (this.#alt1(s, keys)) return;
@@ -1063,6 +1091,7 @@ export class Host implements AsyncIterable<Uint8Array> {
 
   /** Clicks the first link in a surface whose href is href, as written: for links with no id. It is click on that link. */
   clickLink(surface: string, href: string, keys: readonly string[] = []): void {
+    if (this.#buttons.size || this.#drag) return;
     const s = this.#target(surface);
     const el = find(s.doc, (n) => isElement(n) && n.tagName === "a" && attr(n, "href") === href);
     if (!isElement(el)) throw new HostError("no-element", `no link to ${href} in ${s.name}`);
@@ -1073,10 +1102,10 @@ export class Host implements AsyncIterable<Uint8Array> {
   // Whether a press is made with Alt held, which is the program's gesture
   // and not the surface's (SPEC §9.2): the pointer is then out of the
   // window (SPEC §9.4), and the surface hears nothing more.
-  #alt1(s: Surface, keys: readonly string[]): boolean {
+  #alt1(s: Surface, keys: readonly string[], primary = true): boolean {
     if ((modBits(keys) & MOD_ALT) === 0) return false;
     this.#leave(s);
-    if (this.#caps.v !== "0.8" && this.#keyboard) this.#blur(this.#keyboard);
+    if ((primary || this.#caps.v !== "0.8") && this.#keyboard) this.#blur(this.#keyboard);
     return true;
   }
 
@@ -1092,38 +1121,47 @@ export class Host implements AsyncIterable<Uint8Array> {
   // its detail carries from 2 on (SPEC §9), and mods the modifier keys
   // held, as bits.
   #click(s: Surface, el: El, pointer = true, count = 1, mods = 0) {
-    if (!this.#hears("count")) count = 1;
-    const n = { ...(mods !== 0 ? { mods } : {}), ...(count > 1 ? { count } : {}) };
-    const a = closest(el, (n) => n.tagName === "a");
-    if (a && attr(a, "href") !== undefined && hyperlink(a)) {
-      const u = resolve(s, a);
-      if (u) this.#opened.push(u);
-      return;
-    }
     if (s.detached) throw this.#detachedError(s);
-    if (pointer && s.press) this.#pressAt(s, el, mods);
+    if (pointer && s.press && !closest(el, hyperlink)) this.#pressAt(s, el, mods);
+    this.#pointerFocus(s, el);
+    if (!this.#activate(s, el, count, mods)) throw new HostError("no-report", "nothing with an id reports this click");
+  }
+
+  #pointerFocus(s: Surface, el: El | undefined) {
+    if (closest(el, hyperlink)) return;
     const f = closest(el, (n) => focusable(n));
     if (f) this.#takeKeyboard(s, f, true);
-    else if (this.#keyboard) this.#blur(this.#keyboard); // a click on what takes no focus (SPEC §10.1)
-    const rep = closest(el, reportsClick);
-    if (!rep) throw new HostError("no-report", "nothing with an id reports this click");
-    const href = rep.tagName === "a" ? attr(rep, "href") : undefined;
-    if (href !== undefined) {
-      // The href is the handle, and the id too when there is one.
-      const u = resolve(s, rep);
-      const id = attr(rep, "id") ?? "";
-      this.#event(s, "click", id, { href, ...(u ? { url: u } : {}), ...areaOf(s, id), ...n });
-      return;
+    else if (this.#keyboard) this.#blur(this.#keyboard);
+  }
+
+  #activate(s: Surface, el: El, count: number, mods: number): boolean {
+    const link = closest(el, hyperlink);
+    if (link) {
+      const url = resolve(s, link);
+      if (url) this.#opened.push(url);
+      return true;
     }
-    const rid = attr(rep, "id");
-    if (rid === undefined) throw new HostError("no-report", "nothing with an id reports this click");
-    const v = attr(rep, "value");
-    const detail = { ...(v === undefined ? {} : { value: v }), ...areaOf(s, rid), ...n };
-    this.#event(s, "click", rid, Object.keys(detail).length > 0 ? detail : undefined);
+    const rep = closest(el, reportsClick);
+    if (!rep) return false;
+    const href = rep.tagName === "a" ? attr(rep, "href") : undefined;
+    const id = attr(rep, "id") ?? "";
+    if (id === "" && href === undefined) return false;
+    const url = href === undefined ? "" : resolve(s, rep);
+    const value = attr(rep, "value");
+    const detail = {
+      ...(mods === 0 ? {} : { mods }),
+      ...(count > 1 && this.#hears("count") ? { count } : {}),
+      ...(href === undefined ? {} : { href }),
+      ...(url === "" ? {} : { url }),
+      ...(value === undefined ? {} : { value }),
+      ...areaOf(s, rep),
+    };
+    this.#event(s, "click", id, Object.keys(detail).length > 0 ? detail : undefined);
     if (submits(rep)) {
       const form = closest(rep, (n) => n.tagName === "form");
       if (form) this.#submit(s, form, rep);
     }
+    return true;
   }
 
   /**
@@ -1133,6 +1171,7 @@ export class Host implements AsyncIterable<Uint8Array> {
    * as for click.
    */
   press(surface: string, id: string, keys: readonly string[] = []): void {
+    if (this.#buttons.size || this.#drag) return;
     const s = this.#target(surface);
     const el = id === "" ? undefined : this.#element(s, id);
     if (s.detached) throw this.#detachedError(s);
@@ -1150,7 +1189,7 @@ export class Host implements AsyncIterable<Uint8Array> {
     const s = this.#target(surface);
     const el = id === "" ? s.body() : this.#element(s, id);
     if (s.detached) throw this.#detachedError(s);
-    if (this.#drag || !this.#otherButtonAllowed(s, keys)) return;
+    if (this.#buttons.size || this.#drag || !this.#otherButtonAllowed(s, keys)) return;
     if (this.#caps.v === "0.8") {
       const on = closest(el, listens("secondary"));
       if (on) this.#contextEvent(s, on, keys, c, r, true);
@@ -1178,7 +1217,7 @@ export class Host implements AsyncIterable<Uint8Array> {
   }
 
   #otherButtonAllowed(s: Surface, keys: readonly string[]): boolean {
-    return !this.#alt1(s, keys) && (modBits(keys) & MOD_SHIFT) === 0;
+    return !this.#alt1(s, keys, false) && (modBits(keys) & MOD_SHIFT) === 0;
   }
 
   #contextEvent(s: Surface, on: El, keys: readonly string[], c?: number, r?: number, legacy = false): void {
@@ -1186,7 +1225,7 @@ export class Host implements AsyncIterable<Uint8Array> {
     const mods = modBits(keys);
     const detail = {
       ...(legacy ? { button: BUTTON_SECONDARY } : {}),
-      ...areaOf(s, t),
+      ...(t === "" ? {} : areaOf(s, on)),
       ...(c === undefined ? {} : { c, r }),
       ...(mods === 0 ? {} : { mods }),
     };
@@ -1206,16 +1245,20 @@ export class Host implements AsyncIterable<Uint8Array> {
     const el = at(id);
     const release = at(releaseId);
     if (s.detached) throw this.#detachedError(s);
-    if (this.#drag || this.#caps.v === "0.8" || !auxButton(button) || !this.#otherButtonAllowed(s, keys)) return;
+    if (this.#buttons.size || this.#drag || this.#caps.v === "0.8" || !auxButton(button) || !this.#otherButtonAllowed(s, keys)) return;
     const on = this.#auxTarget(el, button);
     if (!on || this.#auxTarget(release, button) !== on) return;
+    this.#auxEvent(s, on, button, c, r, releaseKeys);
+  }
+
+  #auxEvent(s: Surface, on: El, button: number, c: number, r: number, keys: readonly string[]) {
     const t = attr(on, "id") ?? "";
-    const mods = modBits(releaseKeys);
+    const mods = modBits(keys);
     const value = attr(on, "value");
     const href = on.tagName === "a" ? attr(on, "href") : undefined;
     const url = href === undefined ? "" : resolve(s, on);
     this.#event(s, EVENT_AUX_CLICK, t, {
-      button, c, r, ...areaOf(s, t),
+      button, c, r, ...(t !== "" || href !== undefined ? areaOf(s, on) : {}),
       ...(mods === 0 ? {} : { mods }),
       ...(value === undefined ? {} : { value }),
       ...(href === undefined ? {} : { href }),
@@ -1229,7 +1272,7 @@ export class Host implements AsyncIterable<Uint8Array> {
     // The detail is the element's cells, which this host knows only from
     // the test (setArea), and the modifiers held; with neither, there is
     // none (SPEC §9).
-    const detail = { ...areaOf(s, id), ...(mods !== 0 ? { mods } : {}) };
+    const detail = { ...areaOf(s, n), ...(mods !== 0 ? { mods } : {}) };
     this.#event(s, "press", id, Object.keys(detail).length > 0 ? detail : undefined);
   }
 
@@ -1239,10 +1282,21 @@ export class Host implements AsyncIterable<Uint8Array> {
    * knows only what the test tells it. undefined forgets it. An element with
    * none reports no area.
    */
-  setArea(surface: string, id: string, area: Area | undefined): void {
+  setArea(surface: string, target: string | El, area: Area | undefined): void {
     const s = this.#target(surface);
-    if (area) s.areas.set(id, { ...area });
-    else s.areas.delete(id);
+    if (typeof target === "string") {
+      if (area) s.areas.set(target, { ...area });
+      else s.areas.delete(target);
+    } else if (area) s.elementAreas.set(target, { ...area });
+    else s.elementAreas.delete(target);
+  }
+
+  /** Supplies the geometry of the first link with this href, even without an id. */
+  setLinkArea(surface: string, href: string, area: Area | undefined): void {
+    const s = this.#target(surface);
+    const link = find(s.doc, (n) => isElement(n) && n.tagName === "a" && attr(n, "href") === href);
+    if (!isElement(link)) throw new HostError("no-element", `no link to ${href} in ${surface}`);
+    this.setArea(surface, link, area);
   }
 
   /**
@@ -1502,8 +1556,8 @@ export class Host implements AsyncIterable<Uint8Array> {
   // element listens for caret, which stands for input when it alone is
   // there (SPEC §9).
   #typeInto(s: Surface, el: El, v: string) {
+    if (!s.edited.has(el)) s.edited.set(el, s.valueOf(el));
     s.values.set(el, v);
-    s.edited.add(el);
     const rev = s.bump(el);
     const id = attr(el, "id");
     if (id === undefined) return;
@@ -1593,6 +1647,164 @@ export class Host implements AsyncIterable<Uint8Array> {
   }
 
   /**
+   * Starts a pointer gesture at a hit supplied by the test. Coordinates
+   * are in surface cells and may be fractional. A hit with no surface
+   * represents the terminal's cells.
+   */
+  pointerDown(hit: PointerHit, button = BUTTON_PRIMARY, keys: readonly string[] = []): void {
+    if (this.#buttons.has(button)) return;
+    this.#buttons.add(button);
+    if (this.#buttons.size !== 1 || this.#drag) return;
+    const s = this.#pointerSurface(hit);
+    const primary = button === BUTTON_PRIMARY;
+    if (!s) {
+      if (primary && this.#keyboard) this.#blur(this.#keyboard);
+      return;
+    }
+    if (this.#alt1(s, keys, primary)) return;
+    const start = this.#pointerElement(s, hit);
+    const hold = { s, start, button, hit, keys };
+    const c = Math.floor(hit.x), r = Math.floor(hit.y);
+    if (primary) {
+      this.#hold = hold;
+      if (s.press && !closest(start, hyperlink)) this.#pressAt(s, start, modBits(keys));
+      const drag = closest(start, listens("drag"));
+      if (drag) this.#beginDrag(s, drag, button, c, r, this.#pointerSteps(s, drag, hit), keys);
+      this.#pointerFocus(s, start);
+      return;
+    }
+    if (!auxButton(button) || (modBits(keys) & MOD_SHIFT) !== 0) return;
+    const legacy = this.#caps.v === "0.8";
+    const secondary = button === BUTTON_SECONDARY;
+    const aux = legacy ? undefined : this.#auxTarget(start, button);
+    if (aux) {
+      this.#hold = { ...hold, aux };
+      return;
+    }
+    if (!secondary) return;
+    const menu = legacy ? closest(start, listens("secondary")) : this.#secondaryTarget(start);
+    if (menu && (legacy || listens(EVENT_CONTEXT_MENU)(menu))) {
+      this.#hold = hold;
+      this.#contextEvent(s, menu, keys, c, r, legacy);
+    }
+  }
+
+  /** Moves a held pointer, or updates hover when no button is held. */
+  pointerMove(hit: PointerHit, keys: string[] = []): void {
+    if (this.#buttons.size === 0 && !this.#drag) {
+      this.#pointerHover(hit);
+      return;
+    }
+    const hold = this.#hold;
+    if (!hold) return;
+    const { s, aux, button } = hold;
+    if (!this.#drag && aux && listens("drag")(aux)) {
+      const { w = 9, h = 18 } = this.caps.cellCss ?? {};
+      if (Math.hypot((hit.x - hold.hit.x) * w, (hit.y - hold.hit.y) * h) > 8) {
+        this.#beginDrag(s, aux, button, Math.floor(hold.hit.x), Math.floor(hold.hit.y), this.#pointerSteps(s, aux, hold.hit), hold.keys);
+      }
+    }
+    if (this.#drag) {
+      const el = this.#pointerElement(s, hit);
+      const [x, y, tx, ty] = this.#pointerDragSteps(this.#drag, el, hit);
+      this.#dragMove(el, Math.floor(hit.x), Math.floor(hit.y), x, y, tx, ty, keys);
+    }
+  }
+
+  /** Releases a button at the supplied hit. Count is the platform's click count. */
+  pointerUp(hit: PointerHit, button = BUTTON_PRIMARY, keys: string[] = [], count = 1): void {
+    if (!this.#buttons.delete(button)) return;
+    const hold = this.#hold;
+    if (hold?.button === button) {
+      this.#hold = undefined;
+      const { s, start, aux } = hold;
+      const el = this.#pointerElement(s, hit);
+      const c = Math.floor(hit.x), r = Math.floor(hit.y);
+      const drag = this.#drag;
+      if (drag) {
+        const [x, y, tx, ty] = this.#pointerDragSteps(drag, el, hit);
+        const [, , own] = this.#over(el);
+        this.#dragEnd(el, c, r, x, y, tx, ty, keys, false);
+        if (button === BUTTON_PRIMARY && own === drag.id && reportsClick(drag.start)) {
+          this.#pointerActivate(s, drag.start, keys, count);
+        }
+      } else if (aux && this.#auxTarget(el, button) === aux) {
+        this.#auxEvent(s, aux, button, c, r, keys);
+      } else if (button === BUTTON_PRIMARY && start && el) {
+        const rep = closest(start, reportsClick);
+        if (rep && rep === closest(el, reportsClick)) this.#pointerActivate(s, rep, keys, count);
+      }
+    }
+    if (hold?.button === button) this.#pointerHover(hit);
+  }
+
+  /** Cancels a captured gesture when the host loses the pointer. */
+  pointerCancel(): void {
+    const s = this.#hold?.s ?? this.#drag?.s;
+    if (s) this.#cancelPointer(s, true);
+    this.unhover();
+  }
+
+  #pointerActivate(s: Surface, el: El, keys: readonly string[], count: number) {
+    const run = this.#clickRun;
+    const reported = count > 1 && run?.el === el ? run.count + 1 : 1;
+    this.#clickRun = { el, count: reported };
+    this.#activate(s, el, reported, modBits(keys));
+  }
+
+  #pointerSurface(hit: PointerHit): Surface | undefined {
+    const s = hit.surface === undefined ? undefined : this.#surfaces.get(hit.surface);
+    return s?.placed && !s.detached ? s : undefined;
+  }
+
+  #pointerElement(s: Surface, hit: PointerHit): El | undefined {
+    if (this.#pointerSurface(hit) !== s) return undefined;
+    const target = hit.target;
+    if (typeof target === "string") return target === "" ? s.body() : this.#element(s, target);
+    if (target) return find(s.doc, (n) => n === target) ? target : undefined;
+    return s.body();
+  }
+
+  #pointerHover(hit: PointerHit) {
+    const s = this.#pointerSurface(hit);
+    if (!s) {
+      const hovered = this.#hovered;
+      if (hovered?.placed) this.#leave(hovered);
+      this.#hovered = undefined;
+      return;
+    }
+    const el = this.#pointerElement(s, hit);
+    const n = closest(el, (node) => attr(node, "id") !== undefined);
+    this.hover(s.name, attr(n, "id") ?? "", Math.floor(hit.x), Math.floor(hit.y));
+  }
+
+  #pointerSteps(s: Surface, el: El, hit: PointerHit): [number, number] {
+    const { area } = areaOf(s, el);
+    if (!area) return [0, 0];
+    const [x, y] = steps(el);
+    return [
+      area.w ? Math.round((hit.x - area.c) / area.w * x) : 0,
+      area.h ? Math.round((hit.y - area.r) / area.h * y) : 0,
+    ];
+  }
+
+  #pointerDragSteps(d: Drag, el: El | undefined, hit: PointerHit): [number, number, number, number] {
+    const [, t] = this.#over(el);
+    const target = t ? d.s.byId(t) : undefined;
+    const origin = find(d.s.doc, (node) => node === d.start);
+    const [x, y] = origin ? this.#pointerSteps(d.s, d.start, hit) : [d.x, d.y];
+    const [tx, ty] = target ? this.#pointerSteps(d.s, target, hit) : [0, 0];
+    return [x, y, tx, ty];
+  }
+
+  #cancelPointer(s: Surface, report: boolean) {
+    if (this.#hold?.s === s) this.#hold = undefined;
+    if (this.#drag?.s !== s) return;
+    if (report) this.#cutDrag();
+    else this.#drag = undefined;
+  }
+
+  /**
    * Presses a mouse's primary button on the element with an id and starts a
    * drag (SPEC §9.1), at the surface's cell c, r, with the modifier keys
    * held ("shift", "ctrl", "alt", "super"; Alt is the program's gesture, as
@@ -1622,7 +1834,11 @@ export class Host implements AsyncIterable<Uint8Array> {
     const s = this.#target(surface);
     const el = this.#element(s, id);
     if (s.detached) throw this.#detachedError(s);
-    if (this.#drag) throw new HostError("dragging", "a drag is already in progress");
+    if (this.#buttons.size) return;
+    if (this.#drag) {
+      if (this.#drag.button === button) throw new HostError("dragging", "a drag is already in progress");
+      return;
+    }
     const primary = button === BUTTON_PRIMARY;
     if (primary) {
       if (this.#alt1(s, keys)) return;
@@ -1630,19 +1846,19 @@ export class Host implements AsyncIterable<Uint8Array> {
     } else if (this.#caps.v === "0.8" || !auxButton(button) || !this.#otherButtonAllowed(s, keys)) return;
     const aux = primary ? undefined : this.#auxTarget(el, button);
     const on = primary ? closest(el, listens("drag")) : aux && listens("drag")(aux) ? aux : undefined;
-    const rid = attr(on, "id");
-    if (on && rid !== undefined) {
-      const d: Drag = { s, button, start: on, id: rid, t: rid, c, r, n: steps(on), x: 0, y: 0, tn: [0, 0], tx: 0, ty: 0 };
-      [d.x, d.y] = clampSteps(d.n, x, y);
-      this.#drag = d;
-      this.#event(s, "dragstart", rid, { ...dragDetail(d, c, r, keys), ...(primary ? {} : { button }) });
-    }
-    if (primary) {
-      const f = closest(el, (n) => focusable(n));
-      if (f) this.#takeKeyboard(s, f, true);
-      else if (this.#keyboard) this.#blur(this.#keyboard);
-    }
+    if (on) this.#beginDrag(s, on, button, c, r, [x, y], keys);
+    if (primary) this.#pointerFocus(s, el);
     if (!this.#drag) throw new HostError("no-report", "no element with an id opts in to drags");
+  }
+
+  #beginDrag(s: Surface, el: El, button: number, c: number, r: number, at: [number, number], keys: readonly string[]) {
+    const id = attr(el, "id");
+    if (!id) return;
+    const n = steps(el);
+    const [x, y] = clampSteps(n, ...at);
+    const d: Drag = { s, button, start: el, id, t: id, c, r, n, x, y, tn: [0, 0], tx: 0, ty: 0 };
+    this.#drag = d;
+    this.#event(s, "dragstart", id, { ...dragDetail(d, c, r, keys), ...(button === BUTTON_PRIMARY ? {} : { button }) });
   }
 
   /**
@@ -1680,13 +1896,14 @@ export class Host implements AsyncIterable<Uint8Array> {
     this.#dragMove(id, c, r, d.x, d.y, tx, ty, keys);
   }
 
-  #dragMove(id: string, c: number, r: number, x: number, y: number, tx: number, ty: number, keys: string[]): void {
+  #dragMove(id: string | El | undefined, c: number, r: number, x: number, y: number, tx: number, ty: number, keys: string[]): void {
     const [d, t] = this.#over(id);
     [x, y] = clampSteps(d.n, x, y);
     const tn = this.#targetSteps(d, t);
     [tx, ty] = clampSteps(tn, tx, ty);
-    if (t === d.t && (t !== "" || (c === d.c && r === d.r)) && x === d.x && y === d.y && tx === d.tx && ty === d.ty) return;
+    const unchanged = t === d.t && (t !== "" || (c === d.c && r === d.r)) && x === d.x && y === d.y && tx === d.tx && ty === d.ty;
     Object.assign(d, { t, c, r, x, y, tn, tx, ty });
+    if (unchanged) return;
     this.#event(d.s, "drag", t, dragDetail(d, c, r, keys));
   }
 
@@ -1714,14 +1931,14 @@ export class Host implements AsyncIterable<Uint8Array> {
     this.#dragEnd(id, c, r, d.x, d.y, tx, ty, keys);
   }
 
-  #dragEnd(id: string, c: number, r: number, x: number, y: number, tx: number, ty: number, keys: string[]): void {
+  #dragEnd(id: string | El | undefined, c: number, r: number, x: number, y: number, tx: number, ty: number, keys: string[], activate = true): void {
     const [d, t, own] = this.#over(id);
     [d.x, d.y] = clampSteps(d.n, x, y);
     d.tn = this.#targetSteps(d, t);
     [d.tx, d.ty] = clampSteps(d.tn, tx, ty);
     this.#drag = undefined;
     this.#event(d.s, "dragend", t, dragDetail(d, c, r, keys));
-    if (d.button === BUTTON_PRIMARY && own === d.id && reportsClick(d.start)) {
+    if (activate && d.button === BUTTON_PRIMARY && own === d.id && reportsClick(d.start)) {
       const v = attr(d.start, "value");
       const m = modBits(keys);
       const detail = { ...(m !== 0 ? { mods: m } : {}), ...(v === undefined ? {} : { value: v }) };
@@ -1744,11 +1961,9 @@ export class Host implements AsyncIterable<Uint8Array> {
   // outward: t, the nearest element with an id and drag or drop in its
   // data-on; and own, the nearest with an id and drag, for whether the
   // release is a click.
-  #over(id: string): [Drag, string, string] {
+  #over(target: string | El | undefined): [Drag, string, string] {
     const d = this.#current();
-    if (id === "") return [d, "", ""];
-    const el = d.s.byId(id);
-    if (!el) throw new HostError("no-element", `no #${id} in ${d.s.name}`);
+    const el = typeof target === "string" ? (target === "" ? undefined : this.#element(d.s, target)) : target;
     const withId = (on: (n: El) => boolean) => attr(closest(el, (n) => attr(n, "id") !== undefined && on(n)), "id") ?? "";
     const own = withId(listens("drag"));
     const t = withId((n) => listens("drag")(n) || listens("drop")(n));
@@ -1977,6 +2192,9 @@ export class Host implements AsyncIterable<Uint8Array> {
     this.#keyboard = undefined;
     this.#hovered = undefined;
     this.#prefix = undefined;
+    this.#buttons.clear();
+    this.#hold = undefined;
+    this.#clickRun = undefined;
     this.#drag = undefined;
   }
 
@@ -2136,9 +2354,11 @@ function auxButton(button: number): boolean {
 
 // The area a click or a press on the element with this id reports, as a
 // detail's field: none for an element the test placed nowhere.
-function areaOf(s: Surface, id: string): { area?: Area } {
-  const a = id === "" ? undefined : s.areas.get(id);
-  return a ? { area: { ...a } } : {};
+function areaOf(s: Surface, el: El | undefined): { area?: Area } {
+  if (!el) return {};
+  const id = attr(el, "id");
+  const area = s.elementAreas.get(el) ?? (id === undefined ? undefined : s.areas.get(id));
+  return area ? { area: { ...area } } : {};
 }
 
 // Whether two values are the same: by content, a map's order apart.
