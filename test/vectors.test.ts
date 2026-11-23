@@ -432,23 +432,18 @@ sections("keys", (v) => {
 });
 
 sections("keymap", (v) => {
-  if (("program" in v || "scroll" in v || "prefix" in v) && !("lookup" in v)) {
-    // An element's keymap outside a text field: no default keymap.
-    const m = hotty.parseKeymap(v.platform ?? {}, v.keys.join(" "));
-    for (const [key, want] of Object.entries(v.program ?? {})) assert.equal(m.program(key), want, key);
-    for (const [key, want] of Object.entries(v.prefix ?? {})) assert.equal(m.prefix(key), want, `prefix ${key}`);
-    for (const [key, want] of Object.entries(v.scroll ?? {})) assert.equal(nul(m.scroll(key)), want, key);
+  const platform = v.platform ?? {};
+  if (!("reader" in v)) {
+    assert.equal(hotty.parseKeymap(platform, v.parse ?? hotty.TERMINAL_KEYS).format(), v.format);
     return;
   }
-  if (!("lookup" in v)) {
-    assert.equal(hotty.parseKeymap(v.platform ?? {}, v.parse ?? hotty.TERMINAL_KEYS).format(), v.format);
-    return;
-  }
-  const m = hotty.resolve(v.platform ?? {}, v.multiline, ...(v.terminal_keys ? [hotty.TERMINAL_KEYS] : []), ...v.keys);
-  for (const [key, want] of Object.entries(v.lookup)) assert.equal(nul(m.lookup(key)), want, key);
+  const m = hotty.resolve(platform, v.reader, v.own ?? "", ...(v.terminal_keys ? [hotty.TERMINAL_KEYS] : []), ...(v.inner ?? []));
+  for (const [key, want] of Object.entries(v.lookup ?? {})) assert.equal(nul(m.lookup(key)), want, key);
   for (const [key, want] of Object.entries(v.selects ?? {})) assert.equal(m.selects(key), want, `selects ${key}`);
   for (const [key, want] of Object.entries(v.binds ?? {})) assert.equal(m.binds(key), want, `binds ${key}`);
   for (const [key, want] of Object.entries(v.program ?? {})) assert.equal(m.program(key), want, `program ${key}`);
+  for (const [key, want] of Object.entries(v.prefix ?? {})) assert.equal(m.prefix(key), want, `prefix ${key}`);
+  for (const [key, want] of Object.entries(v.scroll ?? {})) assert.equal(nul(m.scroll(key)), want, `scroll ${key}`);
 });
 
 sections("edit", (v) => {

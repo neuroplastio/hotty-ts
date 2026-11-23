@@ -4,40 +4,45 @@
 
 import type { DefaultTreeAdapterTypes as T } from "parse5";
 
-import { keyText, MODIFIERS } from "../keys.ts";
-import { attr, closest } from "./dom.ts";
+import { keyText, MODIFIERS, type Reader } from "../keys.ts";
+import { attr, box, closest, editingHost } from "./dom.ts";
 
 type Element = T.Element;
 
 const DATE_TYPES = new Set(["date", "time", "datetime-local", "month", "week"]);
-const TEXT_TYPES = new Set(["", "text", "search", "email", "url", "tel", "password", "number", ...DATE_TYPES]);
+const OTHER_TYPES = new Set(["hidden", "button", "submit", "reset", "checkbox", "radio", "image", "file", "color", "range", ...DATE_TYPES]);
 
-/** An input that takes text: a text field, or a date or time input. */
-export function textInput(n: Element): boolean {
-  return n.tagName === "input" && TEXT_TYPES.has((attr(n, "type") ?? "").toLowerCase());
+export function keyReader(el: Element | undefined): Reader {
+  if (!el) return "element";
+  if (el.tagName === "textarea" || editingHost(el)) return "multiline";
+  if (el.tagName === "select") return "select";
+  if (["button", "a", "summary"].includes(el.tagName) || box(el)) return "button";
+  if (el.tagName === "input") {
+    const type = attr(el, "type")?.toLowerCase() ?? "";
+    if (DATE_TYPES.has(type)) return "date";
+    if (["button", "submit", "reset"].includes(type)) return "button";
+    if (!OTHER_TYPES.has(type)) return "input";
+  }
+  return "element";
 }
 
-/** An editing host (contenteditable). */
-export function editingHost(n: Element): boolean {
-  const v = attr(n, "contenteditable");
-  return v !== undefined && v.toLowerCase() !== "false";
+export function textField(el: Element): boolean {
+  const reader = keyReader(el);
+  return reader === "input" || reader === "multiline";
 }
 
-/** An element that edits text with a keymap (SPEC §10.2): a text-like input, a textarea, an editing host. */
-export function textField(n: Element): boolean {
-  if (n.tagName === "textarea" || editingHost(n)) return true;
-  return textInput(n) && !DATE_TYPES.has((attr(n, "type") ?? "").toLowerCase());
-}
-
-/** The `data-keys` values of the elements from the root down to el, el's last: its keymap, as SPEC §10.2 reads it. */
-export function keymaps(el: Element): string[] {
-  const values: string[] = [];
+/** Own and inner values for the focused element, or for the body after focus fixup. */
+export function keymaps(focused: Element | undefined, body: Element | undefined, legacy: boolean): [string, ...string[]] {
+  const el = focused ?? body;
+  const inner: string[] = [];
   closest(el, (n) => {
-    const v = attr(n, "data-keys");
-    if (v !== undefined) values.unshift(v);
+    if (n !== focused) {
+      const value = attr(n, legacy ? "data-keys" : "data-keys-inner");
+      if (value !== undefined) inner.unshift(value);
+    }
     return false;
   });
-  return values;
+  return [attr(el, "data-keys") ?? "", ...inner];
 }
 
 /** A canonical key as its modifiers and the rest of its name: `["ctrl", "shift"]` and `"arrow_left"` for `ctrl+shift+arrow_left`. */

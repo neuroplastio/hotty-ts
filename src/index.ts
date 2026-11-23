@@ -49,6 +49,7 @@ export {
   Keymap,
   MODIFIERS,
   MOVES,
+  READERS,
   MULTILINE_ACTIONS,
   SCROLL_ACTIONS,
   TERMINAL_KEYS,
@@ -64,5 +65,6 @@ export {
   type Action,
   type Modifier,
   type Platform,
+  type Reader,
   type ScrollAction,
 } from "./keys.ts";

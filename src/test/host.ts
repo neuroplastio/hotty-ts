@@ -6,7 +6,7 @@ import { MAX_SIZE, MOD_ALT, MOD_CTRL, MOD_SHIFT, MOD_SUPER, VERSION, VERSIONS, a
 import { DEFAULT_MAX, Decoder } from "../decoder.ts";
 import { encode } from "../encode.ts";
 import { chars, Field } from "../field.ts";
-import { decodeKeys, INSERT, keyText, parseKey, parseKeymap, platformOf, readKey, resolve as resolveKeymap } from "../keys.ts";
+import { decodeKeys, keyText, parseKey, type Keymap, platformOf, readKey, resolve as resolveKeymap } from "../keys.ts";
 import { type Area, Caps, type CapsBody, type Event, HottyError, type Message } from "../messages.ts";
 import { pack, readBody, type Type } from "../msgpack.ts";
 import { validName } from "../names.ts";
@@ -15,6 +15,7 @@ import {
   box,
   closest,
   control,
+  editingHost,
   find,
   focusable,
   hyperlink,
@@ -26,7 +27,7 @@ import {
   textOf,
   walk,
 } from "./dom.ts";
-import { editingHost, keymaps, keySequence, splitName, textField, textInput } from "./keys.ts";
+import { keymaps, keyReader, keySequence, splitName, textField } from "./keys.ts";
 import { Screen } from "./screen.ts";
 
 // The body of an a=field (SPEC §6.4), by its fields' types.
@@ -1309,21 +1310,8 @@ export class Host implements AsyncIterable<Uint8Array> {
    * in a form or not, then submits its form if it is in one; characters
    * type, in place of the selection.
    *
-   * Any other element has a keymap too, read the same way but with no
-   * default keymap (Keymap.program): a key it binds to `program` reaches the
-   * program, and its other bindings do nothing. The element takes the other
-   * keys of its row of the table, unmodified or with Shift only:
-   * - a button, a link, a summary: space and enter click it;
-   * - a checkbox or a radio button: space checks it, enter submits its form;
-   * - a date or time input: the keys a text input's default keymap binds,
-   *   and characters; the arrows up and down and the page keys are used;
-   * - a select: the arrows, home and end pick an option, the page keys as far
-   *   as home and end, a character the next option its label starts, past
-   *   disabled ones; a pick sends input (with data-on~=input) and change at
-   *   once. space and enter do nothing: this host shows no list.
-   *
-   * With no element focused there is no keymap: the document's `data-keys`
-   * are not read, and every key but tab is the program's.
+   * Every focused element has its reader's keymap. With nothing focused,
+   * the body's bindings hold, and Tab starts at the first focusable element.
    *
    * Every other key reaches the program, as typed (type) when it has a
    * terminal encoding here: characters, enter, tab, escape, backspace, the
@@ -1351,36 +1339,25 @@ export class Host implements AsyncIterable<Uint8Array> {
     const shiftOnly = mods.every((m) => m === "shift");
     const el = s.focusedNode;
     const platform = platformOf(this.caps);
+    const reader = keyReader(el);
+    const km = resolveKeymap(platform, reader, ...keymaps(el, s.body(), this.#caps.v === "0.8"));
     if (name === "tab" && shiftOnly) {
-      if (key === "tab" && el && textField(el) && resolveKeymap(platform, el.tagName === "textarea" || editingHost(el), ...keymaps(el)).program(key)) return false;
+      if (km.program(key)) return false;
       this.#tab(s, mods.length > 0);
       return true;
     }
-    if (!el) return false; // no element focused, no keymap (SPEC §10.2)
-    if (textField(el)) {
-      // A key bound to prefix is not the field's: it and every key after it
-      // reach the program (SPEC §10.2, §10.5).
-      if (resolveKeymap(platform, el.tagName === "textarea" || editingHost(el), ...keymaps(el)).prefix(key)) {
-        this.#prefix = s;
-        return false;
-      }
-      return this.#fieldKey(s, el, key);
-    }
-    // Any other element's keymap gives keys to the program; its scroll
-    // actions do nothing here, where nothing scrolls, and a nearer one takes
-    // a key back from a farther program.
-    const km = parseKeymap(platform, keymaps(el).join(" "));
     if (km.program(key)) {
       if (km.prefix(key)) this.#prefix = s;
       return false;
     }
+    if (!el) return false;
+    if (reader === "input" || reader === "multiline") return this.#fieldKey(s, el, key, km);
     if (!shiftOnly) return false;
-    if (textInput(el)) {
-      // A date or time input.
+    if (reader === "date") {
       if (["arrow_up", "arrow_down", "page_up", "page_down"].includes(name)) return true;
-      return this.#fieldKey(s, el, key);
+      return this.#fieldKey(s, el, key, resolveKeymap(platform, "input"));
     }
-    if (el.tagName === "select") return this.#selectKey(s, el, name, keyText(key));
+    if (reader === "select") return this.#selectKey(s, el, name, keyText(key));
     if (box(el)) {
       if (name === "space") this.#toggle(s, el);
       else if (name === "enter") {
@@ -1389,7 +1366,7 @@ export class Host implements AsyncIterable<Uint8Array> {
       } else return false;
       return true;
     }
-    if (reportsClick(el) && (el.tagName !== "a" || !hyperlink(el))) {
+    if (reader === "button") {
       if (name !== "space" && name !== "enter") return false;
       try {
         this.#click(s, el, false, 1, mods.includes("shift") ? MOD_SHIFT : 0);
@@ -1403,11 +1380,9 @@ export class Host implements AsyncIterable<Uint8Array> {
 
   // Gives a key to a text field, which does what its keymap says (SPEC
   // §10.2). A date or time input has the default keymap only.
-  #fieldKey(s: Surface, el: El, key: string): boolean {
-    const multi = el.tagName === "textarea" || editingHost(el);
+  #fieldKey(s: Surface, el: El, key: string, keys: Keymap): boolean {
     const f = this.#fieldOf(s, el);
     const before = this.#sel(s, el);
-    const keys = resolveKeymap(platformOf(this.caps), multi, ...(textField(el) ? keymaps(el) : []));
     const a = keys.lookup(key);
     if (a === undefined) return false;
     if (a === "submit") {
@@ -1428,7 +1403,7 @@ export class Host implements AsyncIterable<Uint8Array> {
       return true;
     }
     if (a === "paste") return false;
-    const changed = a === INSERT ? f.type(keyText(key)!) : keys.selects(key) ? f.extend(a) : f.do(a);
+    const changed = f.key(keys, key);
     if (changed) this.#typeInto(s, el, f.value);
     else this.#moved(s, el, before);
     return true;

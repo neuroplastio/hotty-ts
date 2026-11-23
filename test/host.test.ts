@@ -353,7 +353,7 @@ describe("Host keys", () => {
 
   test("this host does not scroll: a key bound to a scroll action goes on as if its keymap did not bind it, so the element uses it or the program hears it, and a field leaves the binding out (SPEC §10.2)", () => {
     const { h, s } = surface(
-      '<div data-keys="arrow_down=program k=program">' +
+      '<div data-keys-inner="arrow_down=program k=program">' +
         '<div tabindex=0 id=v data-keys="j=scroll-down shift+g=scroll-end space=scroll-page-down">' +
         '<select id=s data-keys="arrow_down=scroll-down"><option>a<option>b</select>' +
         "<button id=b>B</button>" +
@@ -377,11 +377,10 @@ describe("Host keys", () => {
     at("b");
     h.key("space");
     assert.deepEqual(sent(h), ["ev click t=b"]);
-    // A field leaves j=scroll-down out and types j; k=scroll-up too, which
-    // leaves k to the farther program.
+    // A field ignores scroll bindings and keeps the characters it types.
     at("f");
     for (const k of ["j", "k"]) h.key(k);
-    assert.deepEqual(sent(h), ['ev input t=f {"value":"j","rev":1}', "k"]);
+    assert.deepEqual(sent(h), ['ev input t=f {"value":"j","rev":1}', 'ev input t=f {"value":"jk","rev":2}']);
     assert.equal(s.focused(), "f");
   });
 
@@ -413,15 +412,15 @@ describe("Host keys", () => {
     assert.ok(h.surface("x"), "a host from then on");
   });
 
-  test("a key the focused element's keymap binds to program reaches the program, whatever the element; outside a text field other bindings do nothing but take a key back (SPEC §10.2)", () => {
+  test("own bindings can give a focused element’s keys to the program and inner bindings preserve the keys it uses (SPEC §10.2)", () => {
     const { h, s } = surface(
-      '<div data-keys="arrow_down=program end=program space=program enter=program tab=program">' +
-        "<select id=s><option>a<option>b<option>c</select>" +
+      '<div data-keys-inner="arrow_down=program end=program space=program enter=program tab=program">' +
+        '<select id=s data-keys="arrow_down=program end=program space=program enter=program"><option>a<option>b<option>c</select>' +
         '<select id=own data-keys="end=line-end arrow_up=program"><option>a<option>b<option>c</select>' +
-        '<button id=b data-keys="enter=submit">B</button>' +
-        "<input id=c type=checkbox>" +
-        "<a id=l href=/x>L</a>" +
-        "<details><summary id=m>M</summary></details>" +
+        '<button id=b data-keys="enter=submit space=program">B</button>' +
+        '<input id=c type=checkbox data-keys="space=program">' +
+        '<a id=l href=/x data-keys="enter=program">L</a>' +
+        '<details><summary id=m data-keys="space=program">M</summary></details>' +
         '<input id=d type=date data-keys="arrow_left=program">' +
         "<input id=f data-on=input>" +
         "</div>" +
@@ -440,15 +439,14 @@ describe("Host keys", () => {
     for (const k of ["c", "arrow_up"]) h.key(k);
     assert.deepEqual(sent(h), ['ev change t=s {"value":"c","rev":1}', 'ev change t=s {"value":"b","rev":2}']);
 
-    // Tab cannot be bound: it moves focus. A nearer binding to another
-    // action takes End back, and the select uses it.
+    // The select keeps its own End and ArrowDown, and gives away ArrowUp.
+    // Tab moves focus.
     h.key("tab");
     assert.equal(s.focused(), "own");
     for (const k of ["end", "arrow_up", "arrow_down"]) h.key(k);
-    assert.deepEqual(sent(h), ["ev focus t=own", 'ev change t=own {"value":"c","rev":1}', "\x1b[A\x1b[B"]);
+    assert.deepEqual(sent(h), ["ev focus t=own", 'ev change t=own {"value":"c","rev":1}', "\x1b[A"]);
 
-    // A button clicks with Enter, which it binds to an action of its own,
-    // and gives Space to the program.
+    // A button ignores an editing action and gives away its own Space.
     at("b");
     for (const k of ["enter", "space"]) h.key(k);
     assert.deepEqual(sent(h), ["ev click t=b", " "]);
@@ -484,7 +482,7 @@ describe("Host keys", () => {
     assert.deepEqual(sent(h), ['ev change t=f {"value":"yx","rev":2}', 'ev change t=free {"value":"b","rev":1}']);
   });
 
-  test("with no element focused there is no keymap: no data-keys are read, and every key but tab reaches the program (SPEC §10.2)", () => {
+  test("with no element focused the body keymap ignores bindings on unrelated elements (SPEC §10.2)", () => {
     const { h, s } = surface('<div data-keys="arrow_down=line-next enter=submit space=program"><p>text</p></div>');
     h.write(focus("s"));
     h.take();
@@ -765,7 +763,7 @@ describe("Host 0.6", () => {
   });
 
   test("a key the keymap binds to prefix reaches the program, and so does every key after it, until a=focus (SPEC §10.5)", () => {
-    const { h } = surface("<div data-keys='ctrl+b=prefix'><button id=b>b</button><input id=i></div>");
+    const { h } = surface("<div data-keys-inner='ctrl+b=prefix'><button id=b>b</button><input id=i></div>");
     h.write(focus("s", "b"));
     h.take();
     assert.equal(h.prefix, "");

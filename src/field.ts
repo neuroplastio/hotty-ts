@@ -3,12 +3,9 @@
  * edit them, for a program that draws its fields in cells (SDK.md §4.6):
  *
  * ```ts
- * const keys = resolve({}, false, TERMINAL_KEYS); // the keymap its surfaces get in data-keys
+ * const keys = resolve({}, "input", "", TERMINAL_KEYS); // the keymap its surfaces get in data-keys-inner
  * const f = new Field({ value: "foo bar" });
- * const a = keys.lookup(key);                   // "delete-word-backward" for ctrl+w
- * if (a === INSERT) f.type(key);
- * else if (a && keys.selects(key)) f.extend(a); // Shift with a move selects
- * else if (a && f.do(a)) report(f.value);       // "foo "
+ * if (f.key(keys, key)) report(f.value); // "foo " for ctrl+w
  * ```
  *
  * Rows are lines: a field in cells does not wrap, and the place along a row
@@ -18,7 +15,7 @@
  * @module
  */
 
-import { chars, MOVES, MULTILINE_ACTIONS, type Action } from "./keys.ts";
+import { chars, INSERT, keyText, MOVES, MULTILINE_ACTIONS, type Action, type Keymap } from "./keys.ts";
 
 /** A {@link Field}'s state; what is left out is empty, false, or 1 row. */
 export interface FieldOptions {
@@ -212,6 +209,14 @@ export class Field {
     this.value = before + c.slice(hi).join("");
     this.caret = chars(before).length;
     return true;
+  }
+
+  /** Edits with a keymap and returns whether the value changed. */
+  key(keymap: Keymap, key: string): boolean {
+    const action = keymap.lookup(key);
+    if (action === undefined) return false;
+    if (action === INSERT) return this.type(keyText(key)!);
+    return keymap.selects(key) ? this.extend(action) : this.do(action);
   }
 
   // The start and the end of each line; an input's value is one.

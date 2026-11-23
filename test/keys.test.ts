@@ -34,7 +34,7 @@ describe("Keymap.program", () => {
   });
 
   test("in a field's keymap, lookup says as much", () => {
-    const f = resolve({}, false, "arrow_left=program");
+    const f = resolve({}, "input", "arrow_left=program");
     assert.equal(f.program("arrow_left"), true);
     assert.equal(f.lookup("arrow_left"), undefined);
     assert.equal(f.program("arrow_right"), false);
@@ -53,11 +53,17 @@ describe("Keymap.prefix", () => {
   });
 
   test("a field's keymap leaves the key to the program", () => {
-    const f = resolve({}, false, "ctrl+b=prefix");
+    const f = resolve({}, "input", "ctrl+b=prefix");
     assert.equal(f.lookup("ctrl+b"), undefined);
     assert.equal(f.prefix("ctrl+b"), true);
     assert.equal(f.lookup("a"), "insert");
   });
+});
+
+test("resolve rejects unknown readers and the old boolean argument", () => {
+  for (const reader of [false, true, "unknown"]) {
+    assert.throws(() => Reflect.apply(resolve, undefined, [{}, reader]), TypeError);
+  }
 });
 
 describe("Caps.merge", () => {

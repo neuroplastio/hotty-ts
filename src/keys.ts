@@ -87,11 +87,11 @@ export const MOVES: ReadonlySet<Action> = new Set<Action>([
 export const INSERT = "insert";
 
 /**
- * The SDK's keymap (SDK.md §3.10), as a `data-keys` value: the keys of
+ * The SDK's keymap (SDK.md §3.10), as a `data-keys-inner` value: the keys of
  * Bubble Tea's text input and text area, but mod+a selects all, as in a
  * GUI field: ctrl+a on Linux, while on macOS ctrl+a stays the line's
  * start. A program puts it on an element that holds its fields, and edits
- * its fields in cells with `resolve(platform, multiline, TERMINAL_KEYS)`.
+ * its fields in cells with `resolve(platform, "input", "", TERMINAL_KEYS)`.
  */
 export const TERMINAL_KEYS = [
   "arrow_left=char-backward ctrl+b=char-backward arrow_right=char-forward ctrl+f=char-forward",
@@ -554,6 +554,7 @@ const UNBINDABLE = new Set(["tab", "shift+tab", "escape"]);
 // Only resolve makes a field's keymap, retaining its defaults so that a
 // binding to default can give a key back to them (SDK.md §3.10).
 const fieldDefaults = new WeakMap<Keymap, Keymap>();
+const readers = new WeakMap<Keymap, Reader>();
 
 /**
  * How a host reads bindings (SDK.md §3.10): the modifier `mod` stands for,
@@ -588,7 +589,7 @@ export function readKey(platform: Platform, name: string): string | undefined {
 
 /**
  * Bindings of keys to actions (SPEC §10.2). {@link parseKeymap} reads one
- * from `data-keys`; {@link resolve} makes the one a field uses, whose
+ * from `data-keys` or `data-keys-inner`; {@link resolve} makes the one a reader uses, whose
  * {@link Keymap.lookup} says what the field does with a key, and
  * {@link Keymap.selects} whether it selects as it moves.
  * {@link Keymap.program} says whether any focused element's keymap gives a
@@ -630,7 +631,7 @@ export class Keymap {
     return this.#bindings;
   }
 
-  /** The keymap as a `data-keys` value: `key=action`, separated by a space. */
+  /** The keymap as a `data-keys` or `data-keys-inner` value: `key=action`, separated by a space. */
   format(): string {
     return [...this.#bindings].map(([k, a]) => `${this.#written.get(k)}=${a}`).join(" ");
   }
@@ -649,11 +650,16 @@ export class Keymap {
   /**
    * What the field does with a key: an action; {@link INSERT} for a key it
    * types ({@link keyText}); undefined when the key is not the field's (it
-   * reaches the program, or `tab` moves focus).
+   * reaches the program, or `tab` moves focus). For a selection, returns
+   * only `copy` when the key copies it.
    */
   lookup(key: string): Action | typeof INSERT | undefined {
     const b = this.#bound(key);
     if (b === undefined || UNBINDABLE.has(b.key)) return undefined;
+    if (readers.get(this) === "selection") {
+      const action = b.action === "default" ? fieldDefaults.get(this)?.lookup(b.key) : b.action;
+      return action === "copy" ? action : undefined;
+    }
     const a = b.action;
     if (a === "default") {
       const base = fieldDefaults.get(this);
@@ -682,19 +688,14 @@ export class Keymap {
    * the program). Tab is given only by a field's keymap from resolve,
    * bound to program; otherwise it moves focus.
    *
-   * Every focused element has a keymap, and outside a text field it gives
-   * only `program` and the scroll actions. A host reads the element's as a
-   * field's, from the `data-keys` values of the elements from the root down
-   * to it, but with no default keymap and with its scroll actions:
-   * `parseKeymap(platform, values.join(" "))`. It gives a key the keymap
-   * binds to `program` or `prefix` to the program before the element uses
-   * it, and before the surface scrolls with it; a nearer binding of the key
-   * to another action takes it back. In a field, {@link lookup} says as
-   * much.
+   * A host uses {@link resolve} with the focused element's reader, or
+   * with `element` and the body's bindings when nothing is focused.
+   * A key given to the program reaches it before the element uses it.
    */
   program(key: string): boolean {
     const b = this.#bound(key);
-    if (b?.key === "tab" && !fieldDefaults.has(this)) return false;
+    const reader = readers.get(this);
+    if (b?.key === "tab" && (reader === undefined || !isField(reader))) return false;
     const a = b?.action;
     return a === "program" || a === "prefix";
   }
@@ -752,7 +753,7 @@ function* bindingsOf(value: string): Generator<[string, string]> {
   }
 }
 
-/** A `data-keys` value's bindings, without those a host ignores (SPEC §10.2), each key read on the platform. */
+/** A `data-keys` or `data-keys-inner` value's bindings, without those a host ignores (SPEC §10.2), each key read on the platform. */
 export function parseKeymap(platform: Platform, value: string): Keymap {
   const m = new Keymap(false, platform);
   for (const [k, a] of bindingsOf(value)) m.bind(k, a);
@@ -820,23 +821,106 @@ const SUPER_KEYS: readonly [string, Action][] = [
 ];
 
 /**
- * A field's keymap: SPEC §10.2's default for the platform's `mod`, with its
- * edit shortcuts, for an `input` or for a multi-line field, then each
- * `data-keys` value in turn, the root's first. A binding to a scroll action
- * is left out where it stands, in its own value too: it neither acts nor
- * overrides an earlier binding of its key. A binding to default gives the
- * key back to the platform's default keymap, or types it.
+ * The readers of a keymap (SPEC §10.2, Keymaps; SDK.md §3.10): a text
+ * field, an `input` or a multi-line one; the other focused elements, by
+ * their row of SPEC §10.2's first table (a button, an `input` of type
+ * button, submit or reset, a link, a summary, a checkbox or a radio
+ * button; a select; a date or time input; any other), where `element` is
+ * also the surface with nothing focused; and a selection in the document
+ * (SPEC §11).
  */
-export function resolve(platform: Platform, multiline: boolean, ...values: string[]): Keymap {
+export const READERS = ["input", "multiline", "button", "select", "date", "element", "selection"] as const;
+/** One of {@link READERS}. */
+export type Reader = (typeof READERS)[number];
+
+const isReader = (r: unknown): r is Reader => typeof r === "string" && (READERS as readonly string[]).includes(r);
+
+// The keys each reader that is not a text field uses, unmodified or with
+// shift only (SPEC §10.2, the first table), besides the characters a select
+// and a date input use.
+const USES: Partial<Record<Reader, ReadonlySet<string>>> = {
+  button: new Set(["space", "enter"]),
+  select: new Set(["space", "arrow_up", "arrow_down", "home", "end", "page_up", "page_down", "enter"]),
+  date: new Set(["space", "backspace", "delete", "arrow_up", "arrow_down", "arrow_left", "arrow_right", "home", "end", "page_up", "page_down", "enter"]),
+};
+
+const isField = (r: Reader) => r === "input" || r === "multiline";
+
+// Whether the reader uses canonical key k itself: the keys a text field
+// types, and an element's row of SPEC §10.2's first table.
+function uses(reader: Reader, k: string): boolean {
+  if (isField(reader)) return keyText(k) !== undefined;
+  const keys = USES[reader];
+  if (keys === undefined) return false;
+  const [mods, value, kind] = split(k);
+  if (mods.some((m) => m !== "shift")) return false;
+  return keys.has(value) || (reader !== "button" && kind === "character");
+}
+
+// Whether the reader takes the binding of canonical key k to action a,
+// from the element's own data-keys (own) or an ancestor's data-keys-inner.
+// One it does not take is as if it were not there: it neither acts nor
+// overrides.
+function takes(reader: Reader, k: string, a: Action, own: boolean): boolean {
+  if (a === "default") return own;
+  // An inner binding to program or prefix never takes a key the element
+  // uses itself.
+  if (a === "program" || a === "prefix") return own || !uses(reader, k);
+  if (reader === "selection") return a === "copy" && own;
+  if (isScroll(a)) return !isField(reader);
+  return isField(reader);
+}
+
+/**
+ * The keymap a reader reads (SPEC §10.2, Keymaps; SDK.md §3.10). `own` is
+ * the focused element's `data-keys` value, and `inner` the
+ * `data-keys-inner` values of the elements from the document's root down
+ * to its parent, not its own.
+ *
+ * - `input` and `multiline`, a text field: SPEC §10.2's default keymap for
+ *   the platform's `mod`, with its edit shortcuts, then each `inner` value
+ *   in turn, then `own`.
+ * - `button`, `select`, `date` and `element`, any other focused element:
+ *   no default keymap, then each `inner`, then `own`. With nothing focused
+ *   the reader is `element`, `own` is the body's `data-keys`, and `inner`
+ *   the root's and the body's `data-keys-inner`.
+ * - `selection`, a selection in the document: the default keymap for an
+ *   `input`, then `inner` and `own` as with nothing focused.
+ *
+ * A binding the reader does not take is left out where it stands: it
+ * neither acts nor overrides an earlier binding of its key. A field takes
+ * the editing actions, `program` and `prefix`; any other element
+ * `program`, `prefix` and the scroll actions; a selection `program`,
+ * `prefix`, and `copy` from `own` only. No reader takes an `inner`
+ * binding to `program` or `prefix` of a key it uses, and each takes
+ * `default` from `own` only, which gives the key back to the default
+ * keymap, or types it. In an 0.8 session a host passes each `data-keys`
+ * as both its element's own and its inner (HOST.md §5.1).
+ *
+ * A reader outside {@link READERS} throws, so that an 0.8 call such as
+ * `resolve(platform, false, …)` fails loudly.
+ */
+export function resolve(platform: Platform, reader: Reader, own = "", ...inner: string[]): Keymap {
+  if (!isReader(reader)) throw new TypeError(`resolve: no reader ${JSON.stringify(reader)}`);
+  const multiline = reader === "multiline";
   const m = new Keymap(multiline, platform);
-  for (const [k, a] of DEFAULT_KEYS) m.bind(k, a);
-  m.bind("enter", multiline ? "newline" : "submit");
-  for (const [k, a] of modOf(platform) === "super" ? SUPER_KEYS : CTRL_KEYS) m.bind(k, a);
-  const edit = platform.edit ?? defaultEdit(platform.mod);
-  for (const a of EDIT_ACTIONS) for (const k of edit[a] ?? []) m.bind(k, a);
-  const base = new Keymap(multiline, platform);
-  for (const [k, a] of m.bindings()) base.bind(k, a);
-  fieldDefaults.set(m, base);
-  for (const v of values) for (const [k, a] of bindingsOf(v)) if (!isScroll(a)) m.bind(k, a);
+  readers.set(m, reader);
+  if (isField(reader) || reader === "selection") {
+    for (const [k, a] of DEFAULT_KEYS) m.bind(k, a);
+    m.bind("enter", multiline ? "newline" : "submit");
+    for (const [k, a] of modOf(platform) === "super" ? SUPER_KEYS : CTRL_KEYS) m.bind(k, a);
+    const edit = platform.edit ?? defaultEdit(platform.mod);
+    for (const a of EDIT_ACTIONS) for (const k of edit[a] ?? []) m.bind(k, a);
+    const base = new Keymap(multiline, platform);
+    for (const [k, a] of m.bindings()) base.bind(k, a);
+    fieldDefaults.set(m, base);
+  }
+  const values: [string, boolean][] = [...inner.map((v): [string, boolean] => [v, false]), [own, true]];
+  for (const [v, isOwn] of values) {
+    for (const [key, a] of bindingsOf(v)) {
+      const k = readKey(platform, key);
+      if (k !== undefined && isAction(a) && takes(reader, k, a, isOwn)) m.bind(key, a);
+    }
+  }
   return m;
 }
