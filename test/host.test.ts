@@ -1004,6 +1004,24 @@ describe("Host 0.8 secondary press", () => {
     assert.deepEqual(got(h), []);
   });
 
+  test("Alt-secondary returns the keyboard in the stepped and one-shot APIs", () => {
+    for (const stepped of [false, true]) {
+      const h = make(false);
+      h.write(focus("p", "f"));
+      const hit = { surface: "p", target: "b", x: 1.5, y: 0.5 };
+      if (stepped) {
+        h.pointerDown(hit, BUTTON_SECONDARY, ["alt"]);
+        assert.deepEqual(h.events().map((e) => e.kind), ["blur"]);
+        h.pointerUp(hit, BUTTON_SECONDARY);
+      } else {
+        h.secondaryPress("p", "b", 1, 0, ["alt"]);
+      }
+      assert.deepEqual(h.events().map((e) => e.kind), ["blur"]);
+      assert.equal(h.key("x"), false);
+      assert.equal(h.surface("p")?.value("f"), "");
+    }
+  });
+
   test("it keeps the focus, and makes no click, blur or focus", () => {
     const h = make(true);
     h.fill("p", "f", "ab");
@@ -1096,6 +1114,24 @@ test("held drags swallow the primary click and press helpers", () => {
   h.dragEnd("b", 1, 0);
   h.click("s", "b");
   assert.deepEqual(h.events().map((e) => e.kind), ["dragstart", "dragend", "press", "focus", "click"]);
+});
+
+test("a cross-surface release reports hover-out and defers the destination hover until movement", () => {
+  const h = new Host();
+  h.write(doc("a", '<b id=from data-on=aux>from</b>') + place("a", { cols: 10, rows: 1, hover: true }));
+  h.write(doc("b", "<b id=to>to</b>") + place("b", { cols: 10, rows: 1, hover: true }));
+  const from = { surface: "a", target: "from", x: 1.5, y: 0.5 };
+  const to = { surface: "b", target: "to", x: 1.5, y: 0.5 };
+
+  h.pointerMove(from);
+  assert.deepEqual(sent(h), ['ev hover t=from {"c":1,"r":0}']);
+  h.pointerDown(from, BUTTON_MIDDLE);
+  h.pointerMove(to);
+  assert.deepEqual(sent(h), []);
+  h.pointerUp(to, BUTTON_MIDDLE);
+  assert.deepEqual(sent(h), ['ev hover t= {"out":true}']);
+  h.pointerMove(to);
+  assert.deepEqual(sent(h), ['ev hover t=to {"c":1,"r":0}']);
 });
 
 test("a cancelled drag still swallows other buttons until they are all released", () => {

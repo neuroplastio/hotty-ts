@@ -1102,10 +1102,10 @@ export class Host implements AsyncIterable<Uint8Array> {
   // Whether a press is made with Alt held, which is the program's gesture
   // and not the surface's (SPEC §9.2): the pointer is then out of the
   // window (SPEC §9.4), and the surface hears nothing more.
-  #alt1(s: Surface, keys: readonly string[], primary = true): boolean {
+  #alt1(s: Surface, keys: readonly string[], button = BUTTON_PRIMARY): boolean {
     if ((modBits(keys) & MOD_ALT) === 0) return false;
     this.#leave(s);
-    if ((primary || this.#caps.v !== "0.8") && this.#keyboard) this.#blur(this.#keyboard);
+    if ((button === BUTTON_PRIMARY || button === BUTTON_SECONDARY || this.#caps.v !== "0.8") && this.#keyboard) this.#blur(this.#keyboard);
     return true;
   }
 
@@ -1189,7 +1189,7 @@ export class Host implements AsyncIterable<Uint8Array> {
     const s = this.#target(surface);
     const el = id === "" ? s.body() : this.#element(s, id);
     if (s.detached) throw this.#detachedError(s);
-    if (this.#buttons.size || this.#drag || !this.#otherButtonAllowed(s, keys)) return;
+    if (this.#buttons.size || this.#drag || !this.#otherButtonAllowed(s, keys, BUTTON_SECONDARY)) return;
     if (this.#caps.v === "0.8") {
       const on = closest(el, listens("secondary"));
       if (on) this.#contextEvent(s, on, keys, c, r, true);
@@ -1216,8 +1216,8 @@ export class Host implements AsyncIterable<Uint8Array> {
     return closest(el, (n) => listens("aux")(n) && !hyperlink(n));
   }
 
-  #otherButtonAllowed(s: Surface, keys: readonly string[]): boolean {
-    return !this.#alt1(s, keys, false) && (modBits(keys) & MOD_SHIFT) === 0;
+  #otherButtonAllowed(s: Surface, keys: readonly string[], button: number): boolean {
+    return !this.#alt1(s, keys, button) && (modBits(keys) & MOD_SHIFT) === 0;
   }
 
   #contextEvent(s: Surface, on: El, keys: readonly string[], c?: number, r?: number, legacy = false): void {
@@ -1245,7 +1245,7 @@ export class Host implements AsyncIterable<Uint8Array> {
     const el = at(id);
     const release = at(releaseId);
     if (s.detached) throw this.#detachedError(s);
-    if (this.#buttons.size || this.#drag || this.#caps.v === "0.8" || !auxButton(button) || !this.#otherButtonAllowed(s, keys)) return;
+    if (this.#buttons.size || this.#drag || this.#caps.v === "0.8" || !auxButton(button) || !this.#otherButtonAllowed(s, keys, button)) return;
     const on = this.#auxTarget(el, button);
     if (!on || this.#auxTarget(release, button) !== on) return;
     this.#auxEvent(s, on, button, c, r, releaseKeys);
@@ -1661,7 +1661,7 @@ export class Host implements AsyncIterable<Uint8Array> {
       if (primary && this.#keyboard) this.#blur(this.#keyboard);
       return;
     }
-    if (this.#alt1(s, keys, primary)) return;
+    if (this.#alt1(s, keys, button)) return;
     const start = this.#pointerElement(s, hit);
     const hold = { s, start, button, hit, keys };
     const c = Math.floor(hit.x), r = Math.floor(hit.y);
@@ -1734,8 +1734,11 @@ export class Host implements AsyncIterable<Uint8Array> {
         const rep = closest(start, reportsClick);
         if (rep && rep === closest(el, reportsClick)) this.#pointerActivate(s, rep, keys, count);
       }
+      // The holding surface reports the release after its other events.
+      // A different surface first reports hover on the next move.
+      if (this.#pointerSurface(hit) === s) this.#pointerHover(hit);
+      else if (this.#hovered === s) this.unhover();
     }
-    if (hold?.button === button) this.#pointerHover(hit);
   }
 
   /** Cancels a captured gesture when the host loses the pointer. */
@@ -1843,7 +1846,7 @@ export class Host implements AsyncIterable<Uint8Array> {
     if (primary) {
       if (this.#alt1(s, keys)) return;
       if (s.press) this.#pressAt(s, el, modBits(keys));
-    } else if (this.#caps.v === "0.8" || !auxButton(button) || !this.#otherButtonAllowed(s, keys)) return;
+    } else if (this.#caps.v === "0.8" || !auxButton(button) || !this.#otherButtonAllowed(s, keys, button)) return;
     const aux = primary ? undefined : this.#auxTarget(el, button);
     const on = primary ? closest(el, listens("drag")) : aux && listens("drag")(aux) ? aux : undefined;
     if (on) this.#beginDrag(s, on, button, c, r, [x, y], keys);
