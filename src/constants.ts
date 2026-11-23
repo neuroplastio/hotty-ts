@@ -50,6 +50,18 @@ export const SCROLL_VERTICAL = 1;
 /** A document that scrolls horizontally: {@link DocOptions.scroll}'s bit (SPEC §5.1). */
 export const SCROLL_HORIZONTAL = 2;
 
+/** The DOM button numbers (SPEC §9). */
+export const BUTTON_PRIMARY = 0;
+export const BUTTON_MIDDLE = 1;
+export const BUTTON_SECONDARY = 2;
+export const BUTTON_BACK = 3;
+export const BUTTON_FORWARD = 4;
+
+/** The event kind for a context menu gesture (SPEC §9). */
+export const EVENT_CONTEXT_MENU = "contextmenu";
+/** The event kind for another button released where it was pressed (SPEC §9). */
+export const EVENT_AUX_CLICK = "auxclick";
+
 /**
  * The event kinds a host sends (SPEC §9). A program ignores kinds it does
  * not know: later versions add some, and an Event reports its kind as it
@@ -62,6 +74,8 @@ export const EVENT_KINDS = [
   "caret",
   "submit",
   "press",
+  EVENT_CONTEXT_MENU,
+  EVENT_AUX_CLICK,
   "focus",
   "blur",
   "fit",

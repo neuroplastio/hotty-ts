@@ -2,7 +2,7 @@
 
 import { CAPS, DETAIL, ERROR } from "../bodies.ts";
 import { deltaOf, menuFind, menuLevelOf, menuOf, menuShowOf, touchOf, type MenuItem, type MenuTree, type Op, type TouchArea } from "../commands.ts";
-import { MAX_SIZE, MOD_ALT, MOD_CTRL, MOD_SHIFT, MOD_SUPER, VERSION, VERSIONS, answerVersion } from "../constants.ts";
+import { BUTTON_PRIMARY, BUTTON_SECONDARY, EVENT_AUX_CLICK, EVENT_CONTEXT_MENU, MAX_SIZE, MOD_ALT, MOD_CTRL, MOD_SHIFT, MOD_SUPER, VERSION, VERSIONS, answerVersion } from "../constants.ts";
 import { DEFAULT_MAX, Decoder } from "../decoder.ts";
 import { encode } from "../encode.ts";
 import { chars, Field } from "../field.ts";
@@ -159,6 +159,7 @@ export interface HostOptions {
 // A drag in progress: the pointer is its surface's until the release.
 interface Drag {
   s: Surface;
+  button: number;
   start: El; // the element that opted in, where it began
   id: string; // its id
   t: string; // the element under the pointer, as last reported
@@ -1070,6 +1071,7 @@ export class Host implements AsyncIterable<Uint8Array> {
   #alt1(s: Surface, keys: readonly string[]): boolean {
     if ((modBits(keys) & MOD_ALT) === 0) return false;
     this.#leave(s);
+    if (this.#caps.v !== "0.8" && this.#keyboard) this.#blur(this.#keyboard);
     return true;
   }
 
@@ -1135,34 +1137,85 @@ export class Host implements AsyncIterable<Uint8Array> {
   }
 
   /**
-   * Presses the secondary button (a right click) at cell c, r of the
-   * surface, on the element with an id, or on empty space ("") (SPEC §9):
-   * reported as a press with button 2, c, r and the modifier keys held, by
-   * the nearest element from it outward with secondary in its data-on, as its
-   * id (t, absent when it has none). It needs no p, and carries the area the
-   * test gave that element (setArea), as a primary press does.
-   *
-   * With no such element nothing is reported: the press is the terminal's.
-   * So it is with Shift held, which gives the terminal's menu. With Alt it
-   * is the program's own gesture, as press's is (SPEC §9.2): the pointer
-   * leaves the window, and the surface hears nothing more. Otherwise it
-   * makes no click, focus or blur, moves no keyboard, starts no drag and
-   * changes no hover. This host does no touch, so it makes no long press.
-   *
-   * It throws the errors press does, and "detached" on a detached surface.
+   * Opens a context menu by secondary click, or by a context gesture that
+   * bypasses rightbutton (for example, a long press). The test supplies
+   * the hit element, or "" for the body, and its cell.
    */
-  secondaryPress(surface: string, id: string, c: number, r: number, keys: readonly string[] = []): void {
+  contextMenu(surface: string, id: string, c: number, r: number, keys: readonly string[] = [], secondary = true): void {
     const s = this.#target(surface);
     const el = id === "" ? s.body() : this.#element(s, id);
     if (s.detached) throw this.#detachedError(s);
-    if (this.#alt1(s, keys)) return;
-    const mods = modBits(keys);
-    if ((mods & MOD_SHIFT) !== 0) return;
-    const on = closest(el, listens("secondary"));
-    if (!on) return;
+    if (this.#drag || !this.#otherButtonAllowed(s, keys)) return;
+    if (this.#caps.v === "0.8") {
+      const on = closest(el, listens("secondary"));
+      if (on) this.#contextEvent(s, on, keys, c, r, true);
+      return;
+    }
+    const on = secondary ? this.#secondaryTarget(el) : closest(el, listens(EVENT_CONTEXT_MENU));
+    if (on && (!secondary || !listens("rightbutton")(on))) this.#contextEvent(s, on, keys, c, r);
+  }
+
+  /** Plays a secondary button's press in 0.8, or its context menu gesture in 0.9. */
+  secondaryPress(surface: string, id: string, c: number, r: number, keys: readonly string[] = []): void {
+    this.contextMenu(surface, id, c, r, keys);
+  }
+
+  #secondaryTarget(el: El | undefined): El | undefined {
+    return closest(el, (n) => listens("rightbutton")(n) || listens(EVENT_CONTEXT_MENU)(n));
+  }
+
+  #auxTarget(el: El | undefined, button: number): El | undefined {
+    if (button === BUTTON_SECONDARY) {
+      const on = this.#secondaryTarget(el);
+      return on && !hyperlink(on) && listens("rightbutton")(on) ? on : undefined;
+    }
+    return closest(el, (n) => listens("aux")(n) && !hyperlink(n));
+  }
+
+  #otherButtonAllowed(s: Surface, keys: readonly string[]): boolean {
+    return !this.#alt1(s, keys) && (modBits(keys) & MOD_SHIFT) === 0;
+  }
+
+  #contextEvent(s: Surface, on: El, keys: readonly string[], c?: number, r?: number, legacy = false): void {
     const t = attr(on, "id") ?? "";
-    const detail = { button: 2, c, r, ...areaOf(s, t), ...(mods !== 0 ? { mods } : {}) };
-    this.#event(s, "press", t, detail);
+    const mods = modBits(keys);
+    const detail = {
+      ...(legacy ? { button: BUTTON_SECONDARY } : {}),
+      ...areaOf(s, t),
+      ...(c === undefined ? {} : { c, r }),
+      ...(mods === 0 ? {} : { mods }),
+    };
+    this.#event(s, legacy ? "press" : EVENT_CONTEXT_MENU, t, Object.keys(detail).length === 0 ? undefined : detail);
+  }
+
+  /**
+   * Presses and releases a non-primary button. The test supplies both hit
+   * elements ("" means the body), the release cell and the keys at each end.
+   */
+  auxClick(
+    surface: string, id: string, button: number, c: number, r: number,
+    keys: readonly string[] = [], releaseId = id, releaseKeys: readonly string[] = keys,
+  ): void {
+    const s = this.#target(surface);
+    const at = (t: string) => t === "" ? s.body() : this.#element(s, t);
+    const el = at(id);
+    const release = at(releaseId);
+    if (s.detached) throw this.#detachedError(s);
+    if (this.#drag || this.#caps.v === "0.8" || !auxButton(button) || !this.#otherButtonAllowed(s, keys)) return;
+    const on = this.#auxTarget(el, button);
+    if (!on || this.#auxTarget(release, button) !== on) return;
+    const t = attr(on, "id") ?? "";
+    const mods = modBits(releaseKeys);
+    const value = attr(on, "value");
+    const href = on.tagName === "a" ? attr(on, "href") : undefined;
+    const url = href === undefined ? "" : resolve(s, on);
+    this.#event(s, EVENT_AUX_CLICK, t, {
+      button, c, r, ...areaOf(s, t),
+      ...(mods === 0 ? {} : { mods }),
+      ...(value === undefined ? {} : { value }),
+      ...(href === undefined ? {} : { href }),
+      ...(url === "" ? {} : { url }),
+    });
   }
 
   #pressAt(s: Surface, el: El | undefined, mods: number) {
@@ -1351,6 +1404,13 @@ export class Host implements AsyncIterable<Uint8Array> {
       return false;
     }
     if (!el) return false;
+    if (this.#caps.v !== "0.8" && (key === "context_menu" || key === "shift+f10") && km.lookup(key) === undefined) {
+      const on = closest(el, listens(EVENT_CONTEXT_MENU));
+      if (on) {
+        this.#contextEvent(s, on, []);
+        return true;
+      }
+    }
     if (reader === "input" || reader === "multiline") return this.#fieldKey(s, el, key, km);
     if (!shiftOnly) return false;
     if (reader === "date") {
@@ -1536,10 +1596,11 @@ export class Host implements AsyncIterable<Uint8Array> {
    * keyboard, as a click moves it. Throws "no-report", with no drag, if no
    * element with an id opts in. The host lays nothing out, so a test names
    * what is under the pointer: dragMove for each element or cell crossed,
-   * then dragEnd.
+   * then dragEnd. For another button, call this once the gesture has moved
+   * past the drag slop, with the press cell and the button that began it.
    */
-  dragStart(surface: string, id: string, c: number, r: number, keys: string[] = []): void {
-    this.#dragStart(surface, id, c, r, 0, 0, keys);
+  dragStart(surface: string, id: string, c: number, r: number, keys: string[] = [], button = BUTTON_PRIMARY): void {
+    this.#dragStart(surface, id, c, r, 0, 0, keys, button);
   }
 
   /**
@@ -1548,28 +1609,34 @@ export class Host implements AsyncIterable<Uint8Array> {
    * the element the pointer is: a step past the element's count is clamped
    * to it, and one along an axis it does not count is ignored.
    */
-  dragStartStep(surface: string, id: string, c: number, r: number, x: number, y: number, keys: string[] = []): void {
-    this.#dragStart(surface, id, c, r, x, y, keys);
+  dragStartStep(surface: string, id: string, c: number, r: number, x: number, y: number, keys: string[] = [], button = BUTTON_PRIMARY): void {
+    this.#dragStart(surface, id, c, r, x, y, keys, button);
   }
 
-  #dragStart(surface: string, id: string, c: number, r: number, x: number, y: number, keys: string[]): void {
+  #dragStart(surface: string, id: string, c: number, r: number, x: number, y: number, keys: string[], button: number): void {
     const s = this.#target(surface);
     const el = this.#element(s, id);
     if (s.detached) throw this.#detachedError(s);
     if (this.#drag) throw new HostError("dragging", "a drag is already in progress");
-    if (this.#alt1(s, keys)) return;
-    if (s.press) this.#pressAt(s, el, modBits(keys));
-    const on = closest(el, listens("drag"));
+    const primary = button === BUTTON_PRIMARY;
+    if (primary) {
+      if (this.#alt1(s, keys)) return;
+      if (s.press) this.#pressAt(s, el, modBits(keys));
+    } else if (this.#caps.v === "0.8" || !auxButton(button) || !this.#otherButtonAllowed(s, keys)) return;
+    const aux = primary ? undefined : this.#auxTarget(el, button);
+    const on = primary ? closest(el, listens("drag")) : aux && listens("drag")(aux) ? aux : undefined;
     const rid = attr(on, "id");
     if (on && rid !== undefined) {
-      const d: Drag = { s, start: on, id: rid, t: rid, c, r, n: steps(on), x: 0, y: 0, tn: [0, 0], tx: 0, ty: 0 };
+      const d: Drag = { s, button, start: on, id: rid, t: rid, c, r, n: steps(on), x: 0, y: 0, tn: [0, 0], tx: 0, ty: 0 };
       [d.x, d.y] = clampSteps(d.n, x, y);
       this.#drag = d;
-      this.#event(s, "dragstart", rid, dragDetail(d, c, r, keys));
+      this.#event(s, "dragstart", rid, { ...dragDetail(d, c, r, keys), ...(primary ? {} : { button }) });
     }
-    const f = closest(el, focusable);
-    if (f) this.#takeKeyboard(s, f, true);
-    else if (this.#keyboard) this.#blur(this.#keyboard);
+    if (primary) {
+      const f = closest(el, (n) => focusable(n));
+      if (f) this.#takeKeyboard(s, f, true);
+      else if (this.#keyboard) this.#blur(this.#keyboard);
+    }
     if (!this.#drag) throw new HostError("no-report", "no element with an id opts in to drags");
   }
 
@@ -1649,7 +1716,7 @@ export class Host implements AsyncIterable<Uint8Array> {
     [d.tx, d.ty] = clampSteps(d.tn, tx, ty);
     this.#drag = undefined;
     this.#event(d.s, "dragend", t, dragDetail(d, c, r, keys));
-    if (own === d.id && reportsClick(d.start)) {
+    if (d.button === BUTTON_PRIMARY && own === d.id && reportsClick(d.start)) {
       const v = attr(d.start, "value");
       const m = modBits(keys);
       const detail = { ...(m !== 0 ? { mods: m } : {}), ...(v === undefined ? {} : { value: v }) };
@@ -2055,6 +2122,11 @@ function resolve(s: Surface, a: El): string {
   } catch {
     return "";
   }
+}
+
+// DOM button 5 is reserved for a pen eraser. Extra mouse buttons begin at 6.
+function auxButton(button: number): boolean {
+  return Number.isSafeInteger(button) && button > BUTTON_PRIMARY && button !== 5;
 }
 
 // The area a click or a press on the element with this id reports, as a

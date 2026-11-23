@@ -251,7 +251,7 @@ function eventView(e: hotty.Event) {
     drag: drag ? { ...drag, x: nul(drag.x), y: nul(drag.y), tx: nul(drag.tx), ty: nul(drag.ty) } : null,
     hover: hover ? { c: nul(hover.c), r: nul(hover.r), out: hover.out } : null,
     area: nul(e.area()),
-    button: e.button(),
+    button: nul(e.button()),
     c: nul(e.c()),
     r: nul(e.r()),
     count: nul(e.count()),

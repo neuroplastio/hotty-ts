@@ -337,13 +337,17 @@ const C0: Record<number, string> = {
   0x1e: "ctrl+^",
   0x1f: "ctrl+_",
 };
-const CSI_FINAL: Record<string, string> = { A: "arrow_up", B: "arrow_down", C: "arrow_right", D: "arrow_left", H: "home", F: "end" };
-const TILDE: Record<number, string> = { 1: "home", 7: "home", 4: "end", 8: "end", 2: "insert", 3: "delete", 5: "page_up", 6: "page_down" };
+const CSI_FINAL: Record<string, string> = { A: "arrow_up", B: "arrow_down", C: "arrow_right", D: "arrow_left", H: "home", F: "end", P: "f1", Q: "f2", R: "f3", S: "f4" };
+const TILDE: Record<number, string> = {
+  1: "home", 7: "home", 4: "end", 8: "end", 2: "insert", 3: "delete", 5: "page_up", 6: "page_down",
+  11: "f1", 12: "f2", 13: "f3", 14: "f4", 15: "f5", 17: "f6", 18: "f7", 19: "f8", 20: "f9", 21: "f10",
+  23: "f11", 24: "f12", 29: "context_menu",
+};
 const CODES: Record<number, string> = { 9: "tab", 13: "enter", 27: "escape", 8: "backspace", 127: "backspace", 32: "space" };
 // The kitty keyboard protocol's keypad codes, as a legacy terminal sends
-// the keys; its other codes from 57344, its modifier keys' among them, name
-// no key here.
+// the keys, and its menu key.
 const KITTY: Record<number, string> = {
+  57363: "context_menu",
   ...Object.fromEntries(Array.from({ length: 10 }, (_, i) => [57399 + i, String(i)])),
   57409: ".",
   57410: "/",
@@ -522,7 +526,7 @@ export function decodeKeys(input: Uint8Array | string): (string | undefined)[] {
     if ((next === 0x5b || next === 0x4f) && i + 2 < data.length) {
       if (next === 0x4f) {
         const f = String.fromCharCode(data[i + 2]!);
-        out.push("ABCDHF".includes(f) ? CSI_FINAL[f] : undefined);
+        out.push(CSI_FINAL[f]);
         i += 3;
         continue;
       }

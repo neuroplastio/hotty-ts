@@ -68,6 +68,8 @@ const SEQUENCES: Record<string, string> = {
   delete: "\x1b[3~",
   page_up: "\x1b[5~",
   page_down: "\x1b[6~",
+  f10: "\x1b[21~",
+  context_menu: "\x1b[29~",
 };
 
 /**
@@ -89,6 +91,7 @@ export function keySequence(key: string): string {
   const name = /^(?:key|digit)_(.)$/.exec(rest)?.[1] ?? rest;
   let seq = SEQUENCES[name] ?? "";
   if (name === "tab" && shift) seq = "\x1b[Z";
+  else if (name === "f10" && shift && !ctrl) seq = "\x1b[21;2~";
   else if (seq !== "") {
     // a named key
   } else if (ctrl && name === "space") seq = "\0";

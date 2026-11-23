@@ -4,7 +4,7 @@
 // and the message stands.
 
 import { CAPS, DETAIL, ERROR, HIT } from "./bodies.ts";
-import type { ErrorCode, EventKind, Feature } from "./constants.ts";
+import { BUTTON_PRIMARY, type ErrorCode, type EventKind, type Feature } from "./constants.ts";
 import { readBody, unpack } from "./msgpack.ts";
 
 const decoder = new TextDecoder();
@@ -288,7 +288,7 @@ export class Event {
   /** The detail's value: a control's, or the value attribute of what was clicked. */
   value(): string | undefined {
     const k = this.kind;
-    return k === "click" || k === "change" || k === "input" ? (this.#d?.value as string | undefined) : undefined;
+    return k === "click" || k === "auxclick" || k === "change" || k === "input" ? (this.#d?.value as string | undefined) : undefined;
   }
 
   /** A checkbox's or radio button's state, in a change event. */
@@ -329,48 +329,39 @@ export class Event {
     return given.map((p) => [p[0]!, p[1]!]);
   }
 
-  /**
-   * The modifier keys held, as bits (MOD_SHIFT, MOD_ALT, MOD_CTRL,
-   * MOD_SUPER): in a click, a press and a drag's events (SPEC §9). 0 when
-   * none is held, and for any other kind.
-   */
+  /** The modifier keys held, as MOD_SHIFT, MOD_ALT, MOD_CTRL and MOD_SUPER bits. */
   mods(): number {
     const k = this.kind;
-    const m = k === "click" || k === "press" || k === "dragstart" || k === "drag" || k === "dragend" ? this.#d?.mods : undefined;
-    return typeof m === "number" ? m : 0;
+    if (k !== "click" && k !== "press" && k !== "contextmenu" && k !== "auxclick" && k !== "dragstart" && k !== "drag" && k !== "dragend") return 0;
+    return (this.#d?.mods as number | undefined) ?? 0;
   }
 
   /**
-   * A press's button, as the DOM numbers it (SPEC §9): 2 for a secondary
-   * press, 0 for the primary's, which is also what a press with none reads,
-   * and any other kind. A handler of press that means the primary button
-   * checks it: a secondary press comes to it too, from every element with
-   * secondary in its data-on. A button that is no int leaves the whole
-   * detail unread (SPEC §3.3).
+   * The DOM button number on an auxclick, a dragstart or an 0.8 secondary
+   * press (SPEC §9). A dragstart without a button uses BUTTON_PRIMARY.
    */
-  button(): number {
-    const b = this.kind === "press" ? this.#d?.button : undefined;
-    return typeof b === "number" ? b : 0;
+  button(): number | undefined {
+    const k = this.kind;
+    if (k === "dragstart") return (this.#d?.button as number | undefined) ?? BUTTON_PRIMARY;
+    return k === "auxclick" || k === "press" ? (this.#d?.button as number | undefined) : undefined;
   }
 
-  /**
-   * The pointer's column on a secondary press (SPEC §9), in the surface's
-   * cells; it may be negative. Absent on a primary press, and for any other
-   * kind. A handler meaning the primary button checks {@link Event.button}.
-   */
+  /** The pointer's column on a contextmenu, auxclick or 0.8 secondary press. */
   c(): number | undefined {
-    return this.kind === "press" ? (this.#d?.c as number | undefined) : undefined;
+    const k = this.kind;
+    return k === "contextmenu" || k === "auxclick" || k === "press" ? (this.#d?.c as number | undefined) : undefined;
   }
 
-  /** The pointer's row on a secondary press (SPEC §9); as {@link Event.c}. */
+  /** The pointer's row, in the same events as {@link Event.c}. */
   r(): number | undefined {
-    return this.kind === "press" ? (this.#d?.r as number | undefined) : undefined;
+    const k = this.kind;
+    return k === "contextmenu" || k === "auxclick" || k === "press" ? (this.#d?.r as number | undefined) : undefined;
   }
 
-  /** A clicked link: its href, and its url when there is one. */
+  /** A link's href and, when available, its url, on click or auxclick. */
   link(): Link | undefined {
     const href = this.#d?.href as string | undefined;
-    if (this.kind !== "click" || href === undefined) return undefined;
+    if ((this.kind !== "click" && this.kind !== "auxclick") || href === undefined) return undefined;
     const url = this.#d?.url as string | undefined;
     return url !== undefined ? { href, url } : { href };
   }
@@ -395,12 +386,14 @@ export class Event {
   }
 
   /**
-   * A click's or a press's element's cells: where the program places what
+   * The element's cells on a click, press, contextmenu or auxclick: where the program places what
    * belongs next to it, such as a select's list. Absent unless the detail
    * has all of c, r, w and h.
    */
   area(): Area | undefined {
-    if (this.kind !== "click" && this.kind !== "press") return undefined;
+    const k = this.kind;
+    if (k !== "click" && k !== "press" && k !== "contextmenu" && k !== "auxclick") return undefined;
+    if ((k === "contextmenu" || k === "auxclick") && this.target === "" && this.link() === undefined) return undefined;
     const a = this.#d?.area as Partial<Area> | undefined;
     if (a?.c === undefined || a.r === undefined || a.w === undefined || a.h === undefined) return undefined;
     return { c: a.c, r: a.r, w: a.w, h: a.h };

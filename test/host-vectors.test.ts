@@ -1,8 +1,6 @@
-// The host vectors' send, write, inspect, key and menu steps (SDK.md §4.4), against
-// the test host. It lays nothing out, so the rows it gives r=auto are an
-// estimate, and the vectors' pointer steps, the events that follow from a
-// layout, and the vectors that need one (scroll, steps, drop and view) are
-// not run.
+// The test host checks commands, inspections, keys and menu steps
+// (SDK.md §4.4). Named clicks set focus in the menu-key vectors. Hit
+// testing, fit geometry and other layout-dependent steps need a renderer.
 
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
@@ -11,7 +9,7 @@ import { fileURLToPath } from "node:url";
 
 import { Decoder, encode, Float, unpack, type Event, type Reply } from "../src/index.ts";
 import { pack, readBody, type Type } from "../src/msgpack.ts";
-import { Host } from "../src/test/index.ts";
+import { Host, HostError } from "../src/test/index.ts";
 import { describe, test } from "./harness.ts";
 
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
@@ -54,12 +52,8 @@ function sent(h: Host): { replies: Reply[]; events: Event[] } {
   return out;
 }
 
-// What a vector may require of this host (conformance/README.md, SDK.md
-// §4.4): the features it reports, whose pointer and key steps it skips all
-// the same, since it lays nothing out. A vector that requires anything
-// else, scroll, steps, drop, view, touch, mouse, undo, passthrough,
-// backdrop or commands, is skipped.
-const implements_ = new Set(["hover", "count", "menu", "speaks-0.7"]);
+// The host requirements supported by this runner (conformance/README.md).
+const implements_ = new Set(["hover", "count", "menu", "speaks-0.8", "menu-key"]);
 const requires = (v: Any): string[] => [v.requires ?? []].flat();
 
 // The events a step made, against the step's: kind, surface, target (null:
@@ -122,11 +116,11 @@ function checkMenu(h: Host, i: number, st: Any) {
 describe("host vectors", () => {
   for (const v of data.vectors) {
     const skip = requires(v).find((r) => !implements_.has(r));
-    // Keys are pressed only in vectors with no pointer, and that require
-    // nothing but menus: this host lays nothing out, so where a pointer is
-    // says nothing here, and it has no passthrough and scrolls nothing.
     const pointer = v.steps.some((st: Any) => st.pointer || st.touch);
-    const keys = requires(v).every((r) => r === "menu") && !pointer;
+    // These primary clicks have named targets and no cell-dependent
+    // effects. They establish the focus tested by the following keys.
+    const menuClicks = requires(v).includes("menu-key");
+    const keys = !pointer || menuClicks;
     // The fit vectors size a document by the cell, which this host does not
     // lay out: it estimates the rows.
     const fits = v.steps.some((st: Any) => st.send?.f === "1");
@@ -134,11 +128,29 @@ describe("host vectors", () => {
     // pointer, keys it does not press) is skipped, not passed.
     const checks = v.steps.some(
       (st: Any) =>
-        st.inspect || st.menu || (st.send && (st.reply !== undefined || (st.events !== undefined && !pointer && !fits))) || (keys && st.key !== undefined),
+        st.inspect || st.menu || (st.send && (st.reply !== undefined || (st.events !== undefined && keys && !fits))) || (keys && st.key !== undefined),
     );
     (checks && !skip ? test : test.skip)(v.name, () => {
       const h = new Host({ lenient: true });
+      let point: { surface: string; id: string } | undefined;
       v.steps.forEach((st: Any, i: number) => {
+        if (menuClicks && st.pointer) {
+          h.take();
+          if (st.pointer === "move") {
+            assert.equal(typeof st.at, "string", `step ${i}: named target`);
+            point = { surface: st.s, id: st.at };
+          } else if (st.pointer === "down") {
+            assert.ok(point, `step ${i}: move before down`);
+            assert.equal(st.button ?? 0, 0, `step ${i}: primary click`);
+            try {
+              h.click(point.surface, point.id, st.keys);
+            } catch (e) {
+              if (!(e instanceof HostError) || e.code !== "no-report") throw e;
+            }
+          } else assert.equal(st.pointer, "up", `step ${i}: pointer step`);
+          if (st.events !== undefined) checkEvents(`step ${i} (${st.pointer})`, sent(h).events, st.events);
+          return;
+        }
         if (st.menu) {
           checkMenu(h, i, st);
           return;
@@ -177,7 +189,7 @@ describe("host vectors", () => {
         const { replies: got, events: made } = sent(h);
         // The events a command makes, in a vector with no pointer, whose
         // events this host cannot make.
-        if (st.events !== undefined && !pointer && !fits) checkEvents(`step ${i}`, made, st.events);
+        if (st.events !== undefined && keys && !fits) checkEvents(`step ${i}`, made, st.events);
         if (st.reply === undefined) return;
         if (st.reply === null) {
           assert.equal(got.length, 0, `step ${i}: a reply where none is due`);

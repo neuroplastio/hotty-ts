@@ -36,7 +36,7 @@ import {
   unpack,
   withdrawLate,
 } from "../src/index.ts";
-import { MOD_CTRL, MOD_SUPER } from "../src/constants.ts";
+import { BUTTON_FORWARD, BUTTON_MIDDLE, BUTTON_SECONDARY, MOD_ALT, MOD_CTRL, MOD_SUPER } from "../src/constants.ts";
 import { attr as domAttr } from "../src/test/dom.ts";
 import { pack } from "../src/msgpack.ts";
 import { Host } from "../src/test/index.ts";
@@ -706,9 +706,8 @@ describe("Host 0.6", () => {
       ["click", "b", 0],
       ["press", "", 8],
       ["press", "", 0],
+      ["blur", "", 0],
     ]);
-    // blur and fit have no t on the wire.
-    h.blur("s");
     assert.equal(h.events().at(-1)!.message.get("t"), undefined);
   });
 
@@ -950,12 +949,12 @@ describe("Host resets and losses", () => {
   });
 });
 
-describe("Host secondary press", () => {
+describe("Host 0.8 secondary press", () => {
   const html = `<div id=outer data-on="secondary"><div id=inner data-on="click secondary"><b id=b>x</b></div><b id=c>y</b></div>
 <div data-on=secondary><i id=anon>z</i></div><p id=plain>plain</p><input id=f type=text><button id=k data-on="secondary click">k</button>`;
   const make = (press: boolean) => {
     const h = new Host();
-    h.write(doc("p", html) + place("p", { cols: 20, rows: 5, press }));
+    h.write(encode([["a", "q"], ["v", "0.8"]]) + doc("p", html) + place("p", { cols: 20, rows: 5, press }));
     h.events();
     return h;
   };
@@ -982,7 +981,7 @@ describe("Host secondary press", () => {
 
   test("empty space is the body: a body with secondary reports a press on \"\"", () => {
     const h = new Host();
-    h.write(doc("b", "<body data-on=secondary><p id=x>x</p></body>") + place("b", { cols: 10, rows: 2 }));
+    h.write(encode([["a", "q"], ["v", "0.8"]]) + doc("b", "<body data-on=secondary><p id=x>x</p></body>") + place("b", { cols: 10, rows: 2 }));
     h.secondaryPress("b", "", 4, 1);
     assert.deepEqual(got(h).map((e) => [e.kind, e.t, e.button, e.c, e.r]), [["press", "", 2, 4, 1]]);
   });
@@ -1018,7 +1017,7 @@ describe("Host secondary press", () => {
     const h = make(true);
     h.press("p", "b");
     const [e] = h.events();
-    assert.deepEqual([e!.kind, e!.target, e!.button(), e!.c(), e!.r()], ["press", "b", 0, undefined, undefined]);
+    assert.deepEqual([e!.kind, e!.target, e!.button(), e!.c(), e!.r()], ["press", "b", undefined, undefined, undefined]);
   });
 
   test("its errors are press's, and a detached surface's", () => {
@@ -1028,5 +1027,60 @@ describe("Host secondary press", () => {
     const d = new Host();
     d.write(doc("d", html, { detached: true }) + place("d", { cols: 20, rows: 5 }));
     assert.throws(() => d.secondaryPress("d", "b", 0, 0), /detached/);
+  });
+});
+
+describe("Host 0.9 buttons", () => {
+  const html = `<input id=f><div id=right data-on="contextmenu rightbutton drag">
+    <b id=m data-on=contextmenu>menu</b></div>
+    <a id=a href=/item value=x data-on="aux click drag">item</a>
+    <button id=k data-on=contextmenu data-keys="shift+f10=program">menu</button>`;
+
+  test("the nearest subscription decides what the secondary button does", () => {
+    const { h, s } = surface(html);
+    h.write(focus("s", "f"));
+    h.setArea("s", "m", { c: 1, r: 0, w: 4, h: 1 });
+    h.contextMenu("s", "m", 2, 0, ["ctrl"]);
+    h.contextMenu("s", "right", 3, 0);
+    h.auxClick("s", "right", BUTTON_SECONDARY, 3, 0, [], "m");
+    h.auxClick("s", "right", BUTTON_SECONDARY, 3, 0);
+    h.contextMenu("s", "right", 3, 0, [], false);
+    assert.deepEqual(h.events().map((e) => [e.kind, e.target, e.button(), e.c(), e.r(), e.mods(), e.area()]), [
+      ["contextmenu", "m", undefined, 2, 0, MOD_CTRL, { c: 1, r: 0, w: 4, h: 1 }],
+      ["auxclick", "right", BUTTON_SECONDARY, 3, 0, 0, undefined],
+      ["contextmenu", "right", undefined, 3, 0, 0, undefined],
+    ]);
+    assert.equal(s.focused(), "f");
+  });
+
+  test("an auxiliary link click uses release modifiers, and a drag reports its button once", () => {
+    const { h, s } = surface(html);
+    h.write(focus("s", "f"));
+    h.auxClick("s", "a", BUTTON_MIDDLE, 1, 0, ["shift"]);
+    h.auxClick("s", "a", BUTTON_MIDDLE, 1, 0, [], "a", ["alt"]);
+    h.dragStart("s", "a", 1, 0, [], BUTTON_FORWARD);
+    h.dragMove("right", 2, 0);
+    h.dragEnd("a", 1, 0);
+    const [click, start, move, end] = h.events();
+    assert.equal(h.events().length, 4);
+    assert.deepEqual([click!.kind, click!.target, click!.button(), click!.mods(), click!.link(), click!.value()], [
+      "auxclick", "a", BUTTON_MIDDLE, MOD_ALT, { href: "/item" }, "x",
+    ]);
+    assert.deepEqual([start!.kind, start!.button(), move!.kind, move!.button(), end!.kind, end!.button()], [
+      "dragstart", BUTTON_FORWARD, "drag", undefined, "dragend", undefined,
+    ]);
+    assert.equal(s.focused(), "f");
+    h.auxClick("s", "a", BUTTON_MIDDLE, 1, 0, ["alt"]);
+    assert.equal(h.events().at(-1)!.kind, "blur");
+  });
+
+  test("the menu key uses the focused element's area and honors its program binding", () => {
+    const { h } = surface(html);
+    h.write(focus("s", "k"));
+    h.setArea("s", "k", { c: 1, r: 1, w: 4, h: 1 });
+    h.take();
+    assert.equal(h.key("shift+f10"), false);
+    assert.equal(h.key("context_menu"), true);
+    assert.deepEqual(sent(h), ["\x1b[21;2~", 'ev contextmenu t=k {"area":{"c":1,"r":1,"w":4,"h":1}}']);
   });
 });
