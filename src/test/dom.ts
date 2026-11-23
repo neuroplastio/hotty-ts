@@ -103,21 +103,32 @@ export const control = (n: Node) => tag(n) === "input" || tag(n) === "textarea" 
 
 export const hyperlink = (n: Node) => tag(n) === "a" && attr(n, "target") === "_blank";
 
-export function focusable(n: Element): boolean {
-  if (attr(n, "disabled") !== undefined) return false;
-  switch (n.tagName) {
-    case "input":
-      return (attr(n, "type") ?? "").toLowerCase() !== "hidden";
-    case "select":
-    case "textarea":
-    case "button":
-    case "summary":
-      return true;
-    case "a":
-      return attr(n, "href") !== undefined && !hyperlink(n);
+export function editingHost(n: Element): boolean {
+  const value = attr(n, "contenteditable")?.toLowerCase();
+  return value === "" || value === "true" || value === "plaintext-only";
+}
+
+export function focusable(n: Element, program = false): boolean {
+  if (closest(n, (el) => attr(el, "inert") !== undefined || attr(el, "hidden") !== undefined)) return false;
+  if (control(n) || n.tagName === "button") {
+    if (attr(n, "disabled") !== undefined) return false;
+    const disabledFieldset = closest(n, (el) => {
+      if (el.tagName !== "fieldset" || attr(el, "disabled") === undefined) return false;
+      const legend = el.childNodes.find((child) => tag(child) === "legend");
+      return !legend || closest(n, (ancestor) => ancestor === legend) === undefined;
+    });
+    if (disabledFieldset) return false;
+    return n.tagName !== "input" || attr(n, "type")?.toLowerCase() !== "hidden";
   }
+  if (n.tagName === "a" && hyperlink(n)) return false;
+  if (n.tagName === "a" && attr(n, "href") !== undefined) return true;
+  if (
+    n.tagName === "summary" && isElement(n.parentNode) && n.parentNode.tagName === "details" &&
+    n.parentNode.childNodes.find((child) => tag(child) === "summary") === n
+  ) return true;
+  if (editingHost(n)) return true;
   const t = attr(n, "tabindex");
-  return t !== undefined && /^-?\d+$/.test(t.trim()) && Number(t) >= 0;
+  return t !== undefined && /^[+-]?\d+$/.test(t.trim()) && (program || Number(t) >= 0);
 }
 
 export function listens(kind: string): (n: Element) => boolean {
@@ -266,7 +277,6 @@ export class Surface {
     this.revs = new Map();
     this.fields = new Map();
     this.focusedNode = undefined;
-    this.keyb = false;
   }
 
   /**
@@ -430,10 +440,7 @@ export class Surface {
       this.edited.delete(c);
       this.revs.delete(c);
       this.fields.delete(c);
-      if (c === this.focusedNode) {
-        this.focusedNode = undefined;
-        this.keyb = false;
-      }
+      if (c === this.focusedNode) this.focusedNode = undefined;
     });
   }
 

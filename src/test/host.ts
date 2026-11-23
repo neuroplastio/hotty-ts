@@ -665,7 +665,6 @@ export class Host implements AsyncIterable<Uint8Array> {
         s = new Surface(name, markup, ++this.#created);
         this.#surfaces.set(name, s);
       } else {
-        if (this.#keyboard === s) this.#keyboard = undefined;
         if (this.#drag?.s === s) {
           if (m.get("d") === "1") this.#drag = undefined; // detached: it reports nothing more
           else this.#cutDrag(); // a new document ends it
@@ -673,6 +672,11 @@ export class Host implements AsyncIterable<Uint8Array> {
         s.setDoc(markup);
       }
       s.detached = m.get("d") === "1";
+      if (s.detached) {
+        s.keyb = false;
+        if (this.#keyboard === s) this.#keyboard = undefined;
+        if (this.#prefix === s) this.#prefix = undefined;
+      }
       // Like d, scroll belongs to the document.
       const axes = m.get("scroll");
       s.scroll = axes === "1" || axes === "2" || axes === "3" ? Number(axes) : 0;
@@ -710,7 +714,10 @@ export class Host implements AsyncIterable<Uint8Array> {
             this.#faultOp = i;
           }
         });
-        if (this.#keyboard === s && !s.keyb) this.#keyboard = undefined; // the focused element went
+        if (s.keyb && s.focusedNode && !focusable(s.focusedNode, true)) {
+          this.#commit(s);
+          s.focusedNode = undefined;
+        }
         return failed ? err(failed.code, failed.detail) : ok;
       }
       case "del":
@@ -731,6 +738,7 @@ export class Host implements AsyncIterable<Uint8Array> {
         if (t) {
           el = s.byId(t);
           if (!el) return err("ENOTARGET", t);
+          if (!focusable(el, true)) el = s.focusedNode;
         } else if (s.focusedNode) {
           el = s.focusedNode;
         } else {
@@ -1086,7 +1094,7 @@ export class Host implements AsyncIterable<Uint8Array> {
     }
     if (s.detached) throw this.#detachedError(s);
     if (pointer && s.press) this.#pressAt(s, el, mods);
-    const f = closest(el, focusable);
+    const f = closest(el, (n) => focusable(n));
     if (f) this.#takeKeyboard(s, f, true);
     else if (this.#keyboard) this.#blur(this.#keyboard); // a click on what takes no focus (SPEC §10.1)
     const rep = closest(el, reportsClick);
@@ -1438,16 +1446,15 @@ export class Host implements AsyncIterable<Uint8Array> {
   #tab(s: Surface, back: boolean) {
     const order: El[] = [];
     walk(s.doc, (n) => {
-      if (!isElement(n) || !focusable(n) || closest(n, (p) => attr(p, "inert") !== undefined)) return;
-      const t = attr(n, "tabindex");
-      if (t !== undefined && /^-?\d+$/.test(t) && Number(t) < 0) return;
-      order.push(n);
+      if (!isElement(n)) return;
+      const index = attr(n, "tabindex")?.trim() ?? "";
+      if (n === s.focusedNode || (focusable(n) && !(/^-[0-9]+$/.test(index) && Number(index) < 0))) order.push(n);
     });
-    let i = s.focusedNode ? order.indexOf(s.focusedNode) : -1;
-    if (i < 0) i = back ? order.length - 1 : 0;
-    else i += back ? -1 : 1;
-    if (i < 0 || i >= order.length) this.#blur(s);
-    else this.#takeKeyboard(s, order[i]!, true);
+    const step = back ? -1 : 1;
+    const i = s.focusedNode ? order.indexOf(s.focusedNode) + step : back ? order.length - 1 : 0;
+    const next = order[i];
+    if (next) this.#takeKeyboard(s, next, true);
+    else this.#blur(s);
   }
 
   // Sets a text control's value as typing does.
