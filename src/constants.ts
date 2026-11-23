@@ -9,17 +9,17 @@ export const MAX_SIZE = 1000;
 /** The longest a surface name is (SPEC §3.5). */
 export const MAX_NAME = 64;
 /**
- * The newest protocol version this SDK speaks (SPEC §4): hotty 0.8. It speaks
- * 0.7 too ({@link VERSIONS}).
+ * The newest protocol version this SDK speaks (SPEC §4): hotty 0.9. It speaks
+ * 0.8 too ({@link VERSIONS}).
  */
-export const VERSION = "0.8";
+export const VERSION = "0.9";
 /**
  * Every protocol version this SDK speaks, lowest first (SPEC §4, §15). Its
- * query lists them (`v=0.7,0.8`), and a host's capabilities must
+ * query lists them (`v=0.8,0.9`), and a host's capabilities must
  * name one of them for the SDK to use the host: `caps.v` is the version the
- * session is in. A 0.7 host has no scroll op or hit query (SDK.md §3.8).
+ * session is in. An 0.8 host still uses its keymap and button attributes (SDK.md §3.8).
  */
-export const VERSIONS: readonly string[] = ["0.7", "0.8"];
+export const VERSIONS: readonly string[] = ["0.8", "0.9"];
 
 /**
  * The version a host that speaks `spoken` answers a query listing `listed`
@@ -97,7 +97,7 @@ export type ErrorCode = (typeof ERROR_CODES)[number];
 
 /**
  * The optional features a host may have (SPEC §4), as its capabilities list
- * them ({@link Caps.has}). Everything else a 0.8 host does.
+ * them ({@link Caps.has}). Everything else a host does.
  */
 export const FEATURES = ["passthrough", "hover", "count", "menu", "backdrop"] as const;
 /** One of {@link FEATURES}. */

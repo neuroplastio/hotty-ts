@@ -7,19 +7,19 @@ user does in them. It follows the hotty repository's SDK.md: the same two
 layers, names and defaults as the other SDKs, and every SDK section of the
 conformance vectors.
 
-It speaks hotty 0.8 and 0.7 (SPEC §15): a host's replies and events carry
+It speaks hotty 0.9 and 0.8 (SPEC §15): a host's replies and events carry
 msgpack bodies (SPEC §3.3), its query lists the versions it speaks
-(`a=q:n=1:v=0.7,0.8`, SPEC §4), and keys are named as myelin key names 0.1 names them (SPEC
+(`a=q:n=1:v=0.8,0.9`, SPEC §4), and keys are named as myelin key names 0.1 names them (SPEC
 §10.4): `ctrl+a`, `arrow_left`, `shift+g`, and `mod+s` in a binding. A
-terminal that speaks neither, a 0.6 one included, is no host to it,
-and the program draws in cells. Moving a program from 0.7 is CHANGES.md's
-"Upgrading from 0.7" in the hotty repository, and SDK.md's Appendix G.
+terminal that speaks neither, a 0.7 one included, is no host to it,
+and the program draws in cells. Moving a program from 0.8 is CHANGES.md's
+"Upgrading from 0.8" in the hotty repository, and SDK.md's Appendix H.
 
 ```
 npm install @neuroplastio/hotty
 ```
 
-0.8.x speaks hotty 0.8, and 0.7 too; the patch number is this repository's own.
+The 0.9.x package line speaks hotty 0.9 and 0.8. This repository owns the patch number.
 
 ```ts
 import { NoTerminalError, Terminal } from "@neuroplastio/hotty/terminal";
@@ -86,8 +86,7 @@ t.send(delta("app-bar", [varOp("fill", "p", 40), text("label", "40 of 100")]));
 `scroll(surface, target, action)` takes one of the host's steps for a scroll
 action such as `scroll-down` or `scroll-end`, from the target outward, or
 the root when the target is empty (SPEC §6.1). It moves no focus. A count
-is as many `scrollOp(target, action)` ops in one delta. Send it only on a
-0.8 host: a 0.7 host refuses a delta that holds it with `EINVAL`.
+is as many `scrollOp(target, action)` ops in one delta.
 
 A program carrying something over a surface asks what its cell holds with
 `hit(surface, c, r, options)` (SPEC §9.7). The cell counts from the surface's
@@ -95,7 +94,7 @@ top left, negative above it and to its left. It is answered by default,
 with or without a request number. An ok reply's `hit` is `{ t, tx?, ty? }`:
 the element a drag would name there (`t` empty for none), and its drop
 steps where it has them. Other replies and bodies that do not decode leave
-`reply.hit` undefined. A 0.7 host has no `hit`; check `caps.v` first.
+`reply.hit` undefined.
 
 `press`, `fit` and `hover` of a placement are `true`, `false` or absent: they
 belong to the surface (SPEC §5.2), and a placement that leaves them out
@@ -178,38 +177,60 @@ done 300 ms later. A byte stream goes to `link.bytes(chunk)`.
 
 ## Text fields in cells
 
-A program that draws its fields in cells edits them with the keymap it gives
-its surfaces' fields, so a field edits the same on a host and off one. It
-puts `TERMINAL_KEYS` in the `data-keys` of an element that holds its fields,
-and in cells looks each key up in the same keymap. Shift with a move
-selects, as on a host, and the field's `selection()` is what to draw as
-selected:
+A program that draws its fields in cells can give them the same keymap
+as its surfaces. Put `TERMINAL_KEYS` in a wrapper's `data-keys-inner`.
+For an 0.8 host, also write the wrapper's `data-keys`. Use the
+`input` or `multiline` reader to resolve the same bindings in cells.
 
 ```ts
-import { INSERT, TERMINAL_KEYS, decodeKeys, keyText, platformOf, resolve } from "@neuroplastio/hotty";
+import { TERMINAL_KEYS, decodeKeys, platformOf, resolve } from "@neuroplastio/hotty";
 import { Field } from "@neuroplastio/hotty/field";
 
-const html = `<form data-keys="${TERMINAL_KEYS}"><input id=name></form>`; // on a host
-const keys = resolve(platformOf(caps), false, TERMINAL_KEYS); // in cells, with the host's mod
+const html = `<form data-keys-inner="${TERMINAL_KEYS}"><input id=name></form>`;
+const keys = resolve(platformOf(caps), "input", "", TERMINAL_KEYS);
 const f = new Field();
 for (const key of decodeKeys(read)) {
-  const a = key === undefined ? undefined : keys.lookup(key);
-  if (a === INSERT) f.type(keyText(key!)!); // "shift+a" types "A"
-  else if (a === "submit") submit(f.value);
-  else if (a && keys.selects(key!)) f.extend(a); // shift+arrow_left, ctrl+shift+end
-  else if (a) f.do(a); // true when the value changed: an input event's worth
-  else onKey(key); // not the field's: the program's own keymap has it
+  const action = key === undefined ? undefined : keys.lookup(key);
+  if (action === "submit") submit(f.value);
+  else if (action && key !== undefined) {
+    if (f.key(keys, key)) reportInput(f.value);
+  } else onKey(key);
 }
 ```
 
-In a field's keymap, `tab=program` gives Tab to the program, as a palette
-that completes text needs; `keys.program("tab")` says whether it does.
-Shift+Tab still moves focus back and Escape still reaches the program. A
-binding to `default` gives a key back to the host's own meaning: a field
-types a character or uses its platform's default binding, and a button
-with `space=default` presses on Space even under `space=program`.
-`tab=default` restores focus navigation in a field under `tab=program`.
-A 0.7 host ignores these bindings (SPEC §10.2; SDK.md §3.8).
+Draw the selection using `f.selection()`. Shift with a move extends it.
+In a resolved field's keymap, `tab=program` gives Tab to the program.
+`keys.program("tab")` reports whether that binding holds. Shift+Tab moves
+focus back and Escape reaches the program.
+
+`resolve(platform, reader, own, ...inner)` reads the wrapper bindings
+from outermost to innermost and then the focused element's own
+`data-keys`. Every reader ignores actions it cannot use. A binding to
+`default` in the focused element's own keymap restores the host's
+default behavior. `parseKeymap` reads either attribute, and a resolved
+`selection` keymap's `lookup` reports only keys that copy the selection.
+
+## Context menus and other buttons
+
+Use `data-on="contextmenu"` for a context menu. Add `secondary` if the
+document also runs on 0.8 hosts, and open the same menu on a `press` whose
+`button()` is `BUTTON_SECONDARY`. Anchor the menu at `c()` and `r()` in
+surface cells, or at the element's `area()` when the event comes from
+the menu key. A host may deliver `context_menu` or `shift+f10` as a key.
+Use the focused element for those keys. Send the menu document ahead of
+time and place it at a higher `z` when it opens. Fit it to the grid and
+give it the keyboard for type-ahead, arrow keys, Enter and Escape. Close
+it on a pick, blur, Escape, scroll or resize (SDK.md §4.7).
+
+Use `aux` for other mouse buttons and `rightbutton` to take the physical
+secondary button. Both report `auxclick` on release over the opted-in
+element. With `drag` they can also report a drag. Its `dragstart` carries
+the button for the duration of that drag.
+
+Relays use the wire readers and builders to route commands and events.
+SDK.md §4.5 covers relay behavior, including suppressing a wheel along
+a relayed document's scroll axis where the downstream terminal would
+convert it into keys.
 
 ## Examples
 
@@ -245,28 +266,16 @@ keepCursor })`.
 - **Absence** is `undefined`: a reply's `code` and `op`, an event's
   `fields()`, a `Caps` field the host left out. A submit's `fields()` are
   pairs, `[name, value][]`; `mods()` is the modifier bits (`MOD_SHIFT`, …).
-  A `press`'s `button()` is the DOM's number, 2 for a secondary press and
-  0 for the primary's (also when absent), and its `c()` and `r()` are the
-  pointer's cell on a secondary press, `undefined` otherwise (SPEC §9); a
-  handler meaning the primary button checks `button()`.
-- **Versions.** The SDK speaks `VERSIONS`, `["0.7", "0.8"]` (`VERSION` is
-  the newest, "0.8"). The query lists them, lowest first (`a=q:n=1:v=0.7,0.8`,
-  SPEC §4), and detection takes the terminal for a host only when it answers
-  with capabilities that decode and name one of them. The capabilities' `v`
-  (`link.caps.v`, `session.caps.v`) is the version the program met: a 0.7
-  host has no `scroll` op or `hit`, and ignores `tab=program` and `default`
-  (SDK.md §3.8). On one, use focus and `reveal` to scroll, and keep Tab for
-  focus. `answerVersion(listed)` is what a host or
-  relay answers a query in: the highest version both list, or undefined,
-  which is `EVERSION` with the detail `0.7,0.8`. Any other
-  answer to the query, an error (`EVERSION` from a host of other versions,
-  or another code) or capabilities it cannot read (a 0.1 host's JSON) or of
-  another version, is text at once, done with the DA1 behind it: `detect()`
-  is false, `caps` absent, and the reply, detection's, never reaches the
-  input. With `late`, only a reply that makes the terminal a host is the
-  late answer. The test host speaks both: it answers in the highest version the
-  query lists and stays in it. Its keymaps follow 0.8 in both sessions
-  (HOST.md §5.1).
+  An `auxclick` carries the DOM number in `button()` when present, and
+  a `dragstart` uses `BUTTON_PRIMARY` when the detail omits it. Both 0.8
+  secondary presses and 0.9 `contextmenu` events expose the pointer's
+  cell through `c()` and `r()` when present.
+- **Versions.** `VERSION` is `"0.9"` and `VERSIONS` is `["0.8", "0.9"]`.
+  The query advertises both, lowest first. Detection accepts either.
+  Read `caps.v` to choose the attributes for the session.
+  `answerVersion(listed)` returns the highest shared version, or
+  `undefined` for `EVERSION`. The test host negotiates both versions
+  and uses their button and keymap attributes (HOST.md §5).
 - **Errors** are exceptions: `HottyError` (from `reply.err()`), and
   `NoAnswerError` when a request or a fence gets no answer in time, which
   carries the replies read so far. `NoTerminalError` when the process has no
@@ -309,7 +318,7 @@ keepCursor })`.
 ## Conformance
 
 The vectors are the hotty repository's `conformance/vectors.json`, of
-version 0.8, copied to `test/testdata`, and checked against a checkout of
+version 0.9, copied to `test/testdata`, and checked against a checkout of
 hotty when one is at hand (`HOTTY_DIR`, by default `../../hotty/main`).
 
 - **SDK sections.** `wire`, `build`, `encode`, `decode`, `scan`, `detect`,
@@ -319,22 +328,19 @@ hotty when one is at hand (`HOTTY_DIR`, by default `../../hotty/main`).
 - **Host section.** The test host runs the commands, the inspections, the
   keys, the menu steps and the writes of the host vectors (`Host.key`,
   `Host.shown`, `Host.pick`), and keeps the touch areas a program sends for
-  each screen (`Host.touchAreas`). It declares `speaks-0.7`, so the vectors
-  of a host that speaks both run where its steps allow: the query steps, not
-  the pointer ones, which it skips as it does for every vector.
-  `Host.secondaryPress(surface, id, c, r, keys?)` presses the secondary
-  button: a `press` with `button` 2, `c`, `r` and `mods`, from the nearest
-  element with `secondary` in its `data-on`, and nothing with none, with
-  Shift, or with Alt (the program's gesture). It keeps each control's `rev` and each text field's selection, takes `a=field` and sends `caret`. Enter in a text input, or a key bound to `submit`, commits the field, in a form or not, and then submits its form. It has the features `hover`, `count` and `menu`, not `backdrop`, whose `b` it ignores, and lays
-  nothing out, so the rows it gives `r=auto` are an estimate and are not
-  checked, and an event's `area` is not either; `reveal` and `scroll` answer
-  as a host does and move nothing, `hit` checks the surface and cell and
-  answers with no element, and it sends no `view`. A full reset (`ESC c`)
-  ends its session, clearing its surfaces and resources. It skips the vectors
-  that require `scroll`, `steps`, `drop`, `view`, `touch`, `mouse`,
-  `undo`, `passthrough`, `backdrop` or `commands` (SDK.md §4.4). The vectors' pointer steps
-  (drags, presses, hover) and the events that follow from a layout are not
-  run: a vector whose every check is in such steps is reported as skipped.
+  each screen (`Host.touchAreas`). It declares `speaks-0.8`.
+  Use `Host.contextMenu` for a pointer's context menu, `Host.key` for
+  the menu key, `Host.auxClick` for a press and release, and the optional
+  button on `Host.dragStart` or `Host.dragStartStep` for a drag. A
+  negotiated 0.8 session reports the secondary gesture as `press`.
+  The host keeps each control's `rev` and text selection, takes `a=field`
+  and sends `caret`. Focus fixup keeps the keyboard on the surface.
+  It commits edits of a field still in the document with `change`.
+  The test host lays nothing out (SDK.md §4.4). Its runner skips
+  `layout` and other requirements it lacks, and checks host-vector
+  steps that can run without layout. In program tests, supply pointer
+  targets and optional element areas explicitly. The test host estimates
+  `r=auto`; `hit` returns an empty target.
   An event's detail is compared each value of its type: the vectors' floats
   are read as `Float`s, as `unpack` gives a body's. A reply's `types` is
   checked by reading its body as that type, as `Reply` and `Caps` read one,

@@ -251,7 +251,7 @@ describe("Session", () => {
       const msgs: SessionMessage[] = [];
       const s = new Session({ link, onMessage: (m) => msgs.push(m), late });
       s.detect();
-      link.bytes(eversion + answer("ok", { v: "0.7", host: "later" }));
+      link.bytes(eversion + answer("ok", { v: "0.8", host: "later" }));
       await settle();
       if (!late) {
         assert.deepEqual(msgs, [{ kind: "ready", mode: "text" }], "without late: text, and the host's reply changes nothing");

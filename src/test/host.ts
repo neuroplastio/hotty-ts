@@ -492,6 +492,11 @@ export class Host implements AsyncIterable<Uint8Array> {
     this.#surfaces.clear();
     this.#res.clear();
     this.#keyboard = undefined;
+    this.#prefix = undefined;
+    this.#drag = undefined;
+    this.#hovered = undefined;
+    this.#caps = { ...this.#caps, v: VERSION };
+    this.#queried = false;
     this.#menus = [undefined, undefined];
     this.#touch = [[], []];
     this.#shown = false;
