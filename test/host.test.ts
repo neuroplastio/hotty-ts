@@ -17,6 +17,7 @@ import {
   encode,
   Float,
   focus,
+  hide,
   menu,
   menuHide,
   menuShow,
@@ -204,14 +205,14 @@ describe("Host bodies", () => {
     h.write(query(1) + focus("nope", "", { n: 2 }));
     const [q, err] = h.replies();
     const body = typed(q!.payload);
-    assert.equal(body.v, "0.9");
+    assert.equal(body.v, "0.10");
     assert.deepEqual(body.scale, new Float(2));
     assert.deepEqual(body.cellcss, { w: new Float(4.5), h: new Float(9) });
     assert.deepEqual(body.features, ["hover", "count", "menu"]);
     assert.deepEqual(body.later, [1, new Float(0.5)]);
     assert.ok(!("host" in body));
     const caps = q!.reply()!.caps()!;
-    assert.deepEqual([caps.v, caps.scale, caps.cellCss, caps.raw.later], ["0.9", 2, { w: 4.5, h: 9 }, [1, 0.5]]);
+    assert.deepEqual([caps.v, caps.scale, caps.cellCss, caps.raw.later], ["0.10", 2, { w: 4.5, h: 9 }, [1, 0.5]]);
     assert.deepEqual([caps.has("menu"), caps.has("passthrough")], [true, false]);
     assert.deepEqual(typed(err!.payload), { code: "ENOENT", detail: "no surface nope" });
     assert.deepEqual([err!.reply()!.code, err!.reply()!.detail], ["ENOENT", "no surface nope"]);
@@ -402,7 +403,7 @@ describe("Host keys", () => {
     old.becomeHost();
     assert.deepEqual(
       old.replies().map((r) => [r.get("a"), r.get("n"), r.reply()!.code, r.reply()!.detail]),
-      [["err", "7", "EVERSION", "0.8,0.9"]],
+      [["err", "7", "EVERSION", "0.9,0.10"]],
       "answered as any query: one that lists no version is EVERSION",
     );
     const h = new Host({ text: true });
@@ -564,7 +565,7 @@ describe("Host drags with steps", () => {
     h.dragMove("other", 5, 3); // a move with no step keeps the last
     h.dragEndStep("", -4, 3, -1, 0);
     assert.deepEqual(sent(h), [
-      'ev dragstart t=track {"c":0,"r":0,"x":3}',
+      'ev dragstart t=track {"c":0,"r":0,"x":3,"pointer":"mouse"}',
       'ev drag t=track {"c":2,"r":0,"x":5}',
       'ev drag t= {"c":2,"r":2,"x":5}',
       'ev drag t= {"c":9,"r":2,"x":20}',
@@ -582,13 +583,13 @@ describe("Host drags with steps", () => {
     h.dragStartStep("s", "big", 0, 3, 1, 1);
     h.dragEnd("big", 0, 3);
     assert.deepEqual(sent(h), [
-      'ev dragstart t=pad {"c":0,"r":1,"y":2}',
+      'ev dragstart t=pad {"c":0,"r":1,"y":2,"pointer":"mouse"}',
       'ev dragend t=pad {"c":0,"r":1,"y":3}',
-      'ev dragstart t=bad {"c":0,"r":2}',
+      'ev dragstart t=bad {"c":0,"r":2,"pointer":"mouse"}',
       'ev dragend t=bad {"c":0,"r":2}',
-      `ev dragstart t=max {"c":0,"r":3,"x":1,"y":${2 ** 40}}`,
+      `ev dragstart t=max {"c":0,"r":3,"x":1,"y":${2 ** 40},"pointer":"mouse"}`,
       `ev dragend t=max {"c":0,"r":3,"x":1,"y":${2 ** 40}}`,
-      'ev dragstart t=big {"c":0,"r":3}',
+      'ev dragstart t=big {"c":0,"r":3,"pointer":"mouse"}',
       'ev dragend t=big {"c":0,"r":3}',
     ]);
     const steps = h.events().filter((e) => e.kind.startsWith("drag")).map((e) => [e.drag()?.x, e.drag()?.y]);
@@ -613,7 +614,7 @@ describe("Host drops", () => {
     h.dragOver("col", 4, 4, 9, 2); // past the count: clamped
     h.dragEndOver("col", 4, 4, 3, 2);
     assert.deepEqual(sent(h), [
-      'ev dragstart t=card {"c":1,"r":0}',
+      'ev dragstart t=card {"c":1,"r":0,"pointer":"mouse"}',
       'ev drag t=ada {"c":1,"r":1}',
       'ev drag t=col {"c":1,"r":2,"tx":0,"ty":0}',
       'ev drag t=col {"c":2,"r":3,"tx":1,"ty":1}',
@@ -626,14 +627,14 @@ describe("Host drops", () => {
     assert.throws(() => h.dragStart("s", "ada", 1, 1), /no element with an id opts in/);
     h.dragStart("s", "pin", 1, 5);
     h.dragEnd("pin", 1, 5);
-    assert.deepEqual(sent(h), ['ev dragstart t=row {"c":1,"r":5}', 'ev dragend t=pin {"c":1,"r":5}', "ev click t=row"]);
+    assert.deepEqual(sent(h), ['ev dragstart t=row {"c":1,"r":5,"pointer":"mouse"}', 'ev dragend t=pin {"c":1,"r":5}', 'ev click t=row {"pointer":"mouse"}']);
 
     // A t that only opts in to drags has no steps in it.
     h.dragStart("s", "card", 1, 0);
     h.dragOver("knob", 1, 6, 2, 0);
     h.dragEndOver("knob", 1, 6, 3, 0);
     assert.deepEqual(sent(h), [
-      'ev dragstart t=card {"c":1,"r":0}',
+      'ev dragstart t=card {"c":1,"r":0,"pointer":"mouse"}',
       'ev drag t=knob {"c":1,"r":6}',
       'ev dragend t=knob {"c":1,"r":6}',
     ]);
@@ -950,105 +951,6 @@ describe("Host resets and losses", () => {
   });
 });
 
-describe("Host 0.8 secondary press", () => {
-  const html = `<div id=outer data-on="secondary"><div id=inner data-on="click secondary"><b id=b>x</b></div><b id=c>y</b></div>
-<div data-on=secondary><i id=anon>z</i></div><p id=plain>plain</p><input id=f type=text><button id=k data-on="secondary click">k</button>`;
-  const make = (press: boolean) => {
-    const h = new Host();
-    h.write(encode([["a", "q"], ["v", "0.8"]]) + doc("p", html) + place("p", { cols: 20, rows: 5, press }));
-    h.events();
-    return h;
-  };
-  const got = (h: Host) =>
-    h.events().map((e) => ({ kind: e.kind, t: e.target, button: e.button(), c: e.c(), r: e.r(), mods: e.mods(), area: e.area() }));
-
-  test("the innermost element with secondary reports a press with button 2, the cell and the mods, with p=0 and p=1", () => {
-    for (const press of [false, true]) {
-      const h = make(press);
-      h.secondaryPress("p", "b", 3, 1);
-      h.secondaryPress("p", "c", -4, 2, ["ctrl", "super"]);
-      assert.deepEqual(got(h), [
-        { kind: "press", t: "inner", button: 2, c: 3, r: 1, mods: 0, area: undefined },
-        { kind: "press", t: "outer", button: 2, c: -4, r: 2, mods: MOD_CTRL | MOD_SUPER, area: undefined },
-      ]);
-    }
-  });
-
-  test("an opt-in with no id has t absent", () => {
-    const h = make(false);
-    h.secondaryPress("p", "anon", 0, 0);
-    assert.deepEqual(got(h).map((e) => [e.t, e.button, e.c, e.r]), [["", 2, 0, 0]]);
-  });
-
-  test("empty space is the body: a body with secondary reports a press on \"\"", () => {
-    const h = new Host();
-    h.write(encode([["a", "q"], ["v", "0.8"]]) + doc("b", "<body data-on=secondary><p id=x>x</p></body>") + place("b", { cols: 10, rows: 2 }));
-    h.secondaryPress("b", "", 4, 1);
-    assert.deepEqual(got(h).map((e) => [e.kind, e.t, e.button, e.c, e.r]), [["press", "", 2, 4, 1]]);
-  });
-
-  test("the area is the opt-in element's, if the test gave it one", () => {
-    const h = make(false);
-    h.setArea("p", "inner", { c: 1, r: 1, w: 5, h: 1 });
-    h.secondaryPress("p", "b", 2, 1);
-    h.secondaryPress("p", "c", 2, 2);
-    assert.deepEqual(got(h).map((e) => e.area), [{ c: 1, r: 1, w: 5, h: 1 }, undefined]);
-  });
-
-  test("with no opt-in, Shift, or Alt, nothing is reported; Alt takes the pointer out", () => {
-    const h = make(true);
-    h.secondaryPress("p", "plain", 1, 1);
-    h.secondaryPress("p", "", 1, 1);
-    h.secondaryPress("p", "b", 1, 1, ["shift"]);
-    h.secondaryPress("p", "b", 1, 1, ["alt"]);
-    assert.deepEqual(got(h), []);
-  });
-
-  test("Alt-secondary returns the keyboard in the stepped and one-shot APIs", () => {
-    for (const stepped of [false, true]) {
-      const h = make(false);
-      h.write(focus("p", "f"));
-      const hit = { surface: "p", target: "b", x: 1.5, y: 0.5 };
-      if (stepped) {
-        h.pointerDown(hit, BUTTON_SECONDARY, ["alt"]);
-        assert.deepEqual(h.events().map((e) => e.kind), ["blur"]);
-        h.pointerUp(hit, BUTTON_SECONDARY);
-      } else {
-        h.secondaryPress("p", "b", 1, 0, ["alt"]);
-      }
-      assert.deepEqual(h.events().map((e) => e.kind), ["blur"]);
-      assert.equal(h.key("x"), false);
-      assert.equal(h.surface("p")?.value("f"), "");
-    }
-  });
-
-  test("it keeps the focus, and makes no click, blur or focus", () => {
-    const h = make(true);
-    h.fill("p", "f", "ab");
-    const before = h.events().length;
-    h.secondaryPress("p", "k", 2, 2);
-    h.secondaryPress("p", "b", 2, 2);
-    assert.deepEqual(got(h).slice(before).map((e) => [e.kind, e.t]), [["press", "k"], ["press", "inner"]]);
-    assert.equal(domAttr(h.surface("p")!.focusedNode, "id"), "f");
-  });
-
-  test("a primary press on an element with secondary has no button, c or r", () => {
-    const h = make(true);
-    h.press("p", "b");
-    const [e] = h.events();
-    assert.deepEqual([e!.kind, e!.target, e!.button(), e!.c(), e!.r()], ["press", "b", undefined, undefined, undefined]);
-  });
-
-  test("its errors are press's, and a detached surface's", () => {
-    const h = make(false);
-    assert.throws(() => h.secondaryPress("nope", "b", 0, 0), /./);
-    assert.throws(() => h.secondaryPress("p", "nope", 0, 0), /./);
-    const d = new Host();
-    d.write(doc("d", html, { detached: true }) + place("d", { cols: 20, rows: 5 }));
-    assert.throws(() => d.secondaryPress("d", "b", 0, 0), /detached/);
-  });
-});
-
 describe("Host 0.9 buttons", () => {
   const html = `<input id=f><div id=right data-on="contextmenu rightbutton drag">
     <b id=m data-on=contextmenu>menu</b></div>
@@ -1151,29 +1053,6 @@ test("a cancelled drag still swallows other buttons until they are all released"
   assert.equal(h.events().at(-1)?.kind, "auxclick");
 });
 
-test("stepped secondary gestures use the negotiated event and retain an id-less link's area", () => {
-  const { h } = surface('<a href="next" data-on="secondary contextmenu aux"><b id=child>link</b></a><b id=m data-on="secondary contextmenu">menu</b>');
-  const menu = { surface: "s", target: "m", x: 5.5, y: 0.5 };
-  const link = { surface: "s", target: "child", x: 1.5, y: 0.5 };
-  const area = { c: 0, r: 0, w: 4, h: 1 };
-  h.setLinkArea("s", "next", area);
-  h.write(encode([["a", "q"], ["v", "0.8"]]));
-  h.pointerDown(menu, BUTTON_SECONDARY);
-  h.pointerUp(menu, BUTTON_SECONDARY);
-  h.pointerDown(link, BUTTON_MIDDLE);
-  h.pointerUp(link, BUTTON_MIDDLE);
-  h.write(query(3));
-  h.pointerDown(menu, BUTTON_SECONDARY);
-  h.pointerUp(menu, BUTTON_SECONDARY);
-  h.pointerDown(link, BUTTON_MIDDLE);
-  h.pointerUp(link, BUTTON_MIDDLE);
-  assert.deepEqual(h.events().map((e) => [e.kind, e.target, e.button(), e.c(), e.r(), e.link()?.href, e.area()]), [
-    ["press", "m", BUTTON_SECONDARY, 5, 0, undefined, undefined],
-    ["contextmenu", "m", undefined, 5, 0, undefined, undefined],
-    ["auxclick", "", BUTTON_MIDDLE, 1, 0, "next", area],
-  ]);
-});
-
 test("focus does not restore a field disabled after blur", () => {
   for (const target of [undefined, "f"]) {
     const { h, s } = surface("<input id=f><button id=b>b</button>");
@@ -1184,12 +1063,13 @@ test("focus does not restore a field disabled after blur", () => {
   }
 });
 
-test("Alt-primary returns the keyboard in 0.8 and 0.9", () => {
-  for (const version of ["0.8", "0.9"]) {
+test("Alt-primary returns the keyboard in 0.9 and 0.10", () => {
+  for (const version of ["0.9", "0.10"]) {
     const { h, s } = surface("<input id=f><b id=b>b</b>");
     h.write(encode([["a", "q"], ["v", version]]) + place("s", { cols: 20, rows: 2, press: true }) + focus("s", "f"));
     h.press("s", "b", ["alt"]);
-    assert.deepEqual(h.events().map((e) => e.kind), ["blur"]);
+    // A press with Alt held counts for the kind of pointer (SPEC §9).
+    assert.deepEqual(h.events().map((e) => e.kind), version === "0.9" ? ["blur"] : ["pointer", "blur"]);
     assert.equal(h.key("x"), false);
     assert.equal(s.value("f"), "");
   }
@@ -1209,4 +1089,122 @@ test("closing details commits focus outside the first summary subtree", () => {
   h.key("z");
   assert.equal(s.value("first"), "z");
   assert.equal(s.value("second"), "");
+});
+
+describe("Host fingers, gestures and the wheel (SPEC §9.1, §9.8, §9.9)", () => {
+  const html =
+    "<i id=fa data-on='drag click'>a</i><i id=fb data-on=drag data-steps='0 10'>b</i>" +
+    "<div id=map data-on='gesture wheel' data-steps='8 4'><b id=pin>p</b></div><i id=plain>n</i>";
+  const make = () => {
+    const h = new Host();
+    h.write(query(1) + doc("s", html) + place("s", { cols: 20, rows: 4, press: true }));
+    h.take();
+    return h;
+  };
+
+  test("each finger drags on its own with its finger, the lowest free, and the pointer event says touch once", () => {
+    const h = make();
+    const a = h.fingerDragStart("s", "fa", 1, 0);
+    const b = h.fingerDragStart("s", "fb", 5, 1, { y: 3 });
+    assert.deepEqual([a, b], [0, 1]);
+    h.fingerDragMove(b, "fb", 5, 2, { y: 6 });
+    h.fingerDragEnd(a, "fa", 1, 0);
+    const c = h.fingerDragStart("s", "fa", 2, 0);
+    assert.equal(c, 0, "the lowest number no finger down holds");
+    assert.deepEqual([...h.fingers], [[0, true], [1, true]]);
+    assert.deepEqual(sent(h), [
+      'ev pointer t= {"pointer":"touch"}',
+      'ev press t=fa {"pointer":"touch"}',
+      'ev dragstart t=fa {"c":1,"r":0,"finger":0,"pointer":"touch"}',
+      'ev press t=fb {"pointer":"touch"}',
+      'ev dragstart t=fb {"c":5,"r":1,"y":3,"finger":1,"pointer":"touch"}',
+      'ev drag t=fb {"c":5,"r":2,"y":6,"finger":1}',
+      'ev dragend t=fa {"c":1,"r":0,"finger":0}',
+      'ev click t=fa {"pointer":"touch"}',
+      'ev press t=fa {"pointer":"touch"}',
+      'ev dragstart t=fa {"c":2,"r":0,"finger":0,"pointer":"touch"}',
+    ]);
+    const ev = h.events().find((e) => e.kind === "drag")!;
+    assert.deepEqual([ev.finger(), ev.pointer(), ev.drag()?.y], [1, "", 6]);
+  });
+
+  test("a gesture cuts the surface's finger drags, then reports its transform as floats; a hide ends it", () => {
+    const h = make();
+    const f = h.fingerDragStart("s", "fa", 1, 0);
+    h.gestureStart("s", "pin", 6, 2, { x: 3, y: 9, keys: ["ctrl"] });
+    h.gestureMove({ scale: 1.5, angle: -22.5, c: 7, fingers: 3, x: 4 });
+    h.fingerDragMove(f, "fa", 9, 9); // its drag was cut: nothing
+    h.gestureEnd({ scale: 2, fingers: 2 });
+    assert.equal(h.gesturing, false);
+    h.gestureStart("s", "map", 1, 1, { touchpad: true });
+    h.write(hide("s"));
+    const got = sent(h);
+    assert.deepEqual(got.slice(3), [
+      'ev dragend t= {"c":1,"r":0,"finger":0,"cut":true}',
+      'ev gesturestart t=map {"c":6,"r":2,"x":3,"y":4,"fingers":2,"mods":4,"pointer":"touch"}',
+      'ev gesture t=map {"scale":1.5,"angle":-22.5,"c":7,"r":2,"x":4,"y":4,"fingers":3}',
+      'ev gestureend t=map {"scale":2,"angle":-22.5,"c":7,"r":2,"x":4,"y":4,"fingers":2}',
+      'ev pointer t= {"pointer":"mouse"}',
+      'ev gesturestart t=map {"c":1,"r":1,"x":0,"y":0,"fingers":2,"pointer":"mouse"}',
+      'ev gestureend t=map {"scale":1,"angle":0,"c":1,"r":1,"x":0,"y":0,"fingers":2}',
+    ]);
+    const end = h.events().filter((e) => e.kind === "gestureend")[0]!;
+    assert.deepEqual(end.gesture(), { c: 7, r: 2, x: 4, y: 4, scale: 2, angle: -22.5, fingers: 2 });
+    const body = unpack(h.events().find((e) => e.kind === "gesturestart")!.message.payload, { floats: true });
+    assert.deepEqual(unpack(h.events().find((e) => e.kind === "gestureend")!.message.payload, { floats: true }), {
+      scale: new Float(2), angle: new Float(-22.5), c: 7, r: 2, x: 4, y: 4, fingers: 2,
+    });
+    assert.ok(!("scale" in (body as object)));
+  });
+
+  test("the wheel over an element with wheel is its own, in CSS pixels as floats; elsewhere it is the terminal's", () => {
+    const h = make();
+    h.setArea("s", "map", { c: 0, r: 1, w: 8, h: 2 });
+    assert.equal(h.wheel({ surface: "s", target: "pin", x: 2.5, y: 1.5 }, 0, 36, { precise: true, keys: ["ctrl"] }), false);
+    assert.equal(h.wheel({ surface: "s", target: "plain", x: 2.5, y: 3.5 }, 0, 18), true);
+    assert.equal(h.wheel({ x: 2, y: 9 }, 0, 18), true, "over the cells");
+    const [p, w, ...rest] = h.events();
+    assert.deepEqual([p!.kind, p!.pointer(), rest.length], ["pointer", "mouse", 0]);
+    assert.deepEqual([w!.target, w!.mods(), w!.pointer(), w!.wheel()], ["map", MOD_CTRL, "mouse", { dx: 0, dy: 36, c: 2, r: 1, x: 3, y: 1, precise: true }]);
+    assert.deepEqual(unpack(w!.message.payload, { floats: true }), {
+      dx: new Float(0), dy: new Float(36), c: 2, r: 1, x: 3, y: 1, mods: MOD_CTRL, pointer: "mouse", precise: true,
+    });
+  });
+
+  test("usePointer gives the kind of the next presses, a pen's included, and the pointer event comes at a change only", () => {
+    const h = make();
+    h.usePointer("pen");
+    h.click("s", "fa");
+    h.click("s", "fa");
+    h.usePointer("eraser");
+    h.contextMenu("s", "fa", 1, 0);
+    h.write(focus("s", "fa"));
+    h.key("enter");
+    assert.deepEqual(sent(h).filter((l) => l.startsWith("ev ")), [
+      'ev pointer t= {"pointer":"pen"}',
+      'ev press t=fa {"pointer":"pen"}',
+      'ev click t=fa {"pointer":"pen"}',
+      'ev press t=fa {"pointer":"pen"}',
+      'ev click t=fa {"pointer":"pen"}',
+      'ev pointer t= {"pointer":"eraser"}',
+    ]);
+  });
+
+  test("a 0.9 session's second finger ends the first's drag, with no t and no cut, and nothing more until every finger lifts", () => {
+    const h = new Host();
+    h.write(encode([["a", "q"], ["v", "0.9"]]) + doc("s", html) + place("s", { cols: 20, rows: 4 }));
+    h.take();
+    const a = h.fingerDragStart("s", "fa", 1, 0);
+    const b = h.fingerDragStart("s", "fb", 5, 1);
+    const c = h.fingerDragStart("s", "fb", 6, 1);
+    h.fingerDragEnd(a, "fa", 1, 0);
+    h.fingerDragEnd(b, "fb", 1, 0);
+    h.fingerDragEnd(c, "fb", 1, 0);
+    h.fingerDragStart("s", "fb", 6, 1);
+    assert.deepEqual(sent(h), [
+      'ev dragstart t=fa {"c":1,"r":0}',
+      'ev dragend t= {"c":1,"r":0}',
+      'ev dragstart t=fb {"c":6,"r":1,"y":0}',
+    ]);
+  });
 });

@@ -2,7 +2,27 @@
 
 import { CAPS, DETAIL, ERROR } from "../bodies.ts";
 import { deltaOf, menuFind, menuLevelOf, menuOf, menuShowOf, touchOf, type MenuItem, type MenuTree, type Op, type TouchArea } from "../commands.ts";
-import { BUTTON_PRIMARY, BUTTON_SECONDARY, EVENT_AUX_CLICK, EVENT_CONTEXT_MENU, MAX_SIZE, MOD_ALT, MOD_CTRL, MOD_SHIFT, MOD_SUPER, VERSION, VERSIONS, answerVersion } from "../constants.ts";
+import {
+  BUTTON_PRIMARY,
+  BUTTON_SECONDARY,
+  EVENT_AUX_CLICK,
+  EVENT_CONTEXT_MENU,
+  EVENT_GESTURE,
+  EVENT_GESTURE_END,
+  EVENT_GESTURE_START,
+  EVENT_POINTER,
+  EVENT_WHEEL,
+  MAX_SIZE,
+  MOD_ALT,
+  MOD_CTRL,
+  MOD_SHIFT,
+  MOD_SUPER,
+  POINTER_MOUSE,
+  POINTER_TOUCH,
+  VERSION,
+  VERSIONS,
+  answerVersion,
+} from "../constants.ts";
 import { DEFAULT_MAX, Decoder } from "../decoder.ts";
 import { encode } from "../encode.ts";
 import { chars, Field } from "../field.ts";
@@ -90,7 +110,8 @@ export type HostErrorCode =
   | "not-control" // the element is not a control that takes this
   | "no-report" // nothing with an id reports this click
   | "no-drag" // no drag is in progress
-  | "dragging"; // a drag is already in progress
+  | "dragging" // a drag is already in progress
+  | "gesturing"; // a gesture is already in progress
 
 /** An error of the test host: a user's action it could not do, or the program's protocol error. */
 export class HostError extends Error {
@@ -171,12 +192,15 @@ interface PointerHold {
   button: number;
   hit: PointerHit;
   keys: readonly string[];
+  kind: string; // the kind of pointer that pressed
 }
 
 // A drag in progress: the pointer is its surface's until the release.
 interface Drag {
   s: Surface;
   button: number;
+  pointer: string; // the kind of pointer that began it
+  finger?: number; // a touch's drag's finger (SPEC §9.1)
   start: El; // the element that opted in, where it began
   id: string; // its id
   t: string; // the element under the pointer, as last reported
@@ -188,6 +212,66 @@ interface Drag {
   tn: [number, number]; // t's data-steps as last reported: none is 0
   tx: number;
   ty: number; // the step in t as last reported, along each counted axis
+}
+
+// A gesture in progress (SPEC §9.8): two fingers, or a touchpad's pinch, on
+// an element with gesture in its data-on.
+interface Gesture {
+  s: Surface;
+  t: string; // the element's id
+  n: [number, number]; // its data-steps: none is 0
+  pointer: string;
+  fingers: number;
+  scale: number;
+  angle: number;
+  c: number;
+  r: number;
+  x: number;
+  y: number; // the centre's step, along each counted axis
+}
+
+/** Where a finger's drag or a gesture's centre is, beside its cell (SPEC §9.1, §9.8). */
+export interface TouchOptions {
+  /** The step in the element, for one with data-steps: clamped to its count, ignored along an axis it does not count. */
+  x?: number;
+  y?: number;
+  /** The step in t, for a t with drop in its data-on and data-steps, in a drag's move and end. */
+  tx?: number;
+  ty?: number;
+  /** The modifier keys held on a keyboard ("shift", "ctrl", "alt", "super"). */
+  keys?: readonly string[];
+}
+
+/** A gesture's start (SPEC §9.8). */
+export interface GestureOptions extends TouchOptions {
+  /** How many fingers are down: 2 by default. */
+  fingers?: number;
+  /** A touchpad's pinch, of the mouse's kind, rather than fingers on the screen. */
+  touchpad?: boolean;
+}
+
+/** A gesture's transform since its start and where its centre is (SPEC §9.8); what is left out stays as it was. */
+export interface GestureMove {
+  /** The fingers' spread over their spread at the start. */
+  scale?: number;
+  /** The turn since the start, in degrees, clockwise, counted on past a turn. */
+  angle?: number;
+  /** The surface's cell under the centre. */
+  c?: number;
+  r?: number;
+  /** The centre's step in an element with data-steps. */
+  x?: number;
+  y?: number;
+  /** How many fingers are down; at the end, those that made it. */
+  fingers?: number;
+}
+
+/** A wheel's turn (SPEC §9.9). */
+export interface WheelOptions {
+  /** A device that scrolls by pixels, a touchpad's, rather than a notched wheel. Default false. */
+  precise?: boolean;
+  /** The modifier keys held. */
+  keys?: readonly string[];
 }
 
 const utf8 = new TextEncoder();
@@ -268,7 +352,12 @@ export class Host implements AsyncIterable<Uint8Array> {
   readonly #buttons = new Set<number>();
   #hold: PointerHold | undefined;
   #clickRun: { el: El; count: number } | undefined;
-  #drag: Drag | undefined; // the drag in progress (SPEC §9.1)
+  #drag: Drag | undefined; // the mouse's or the pen's drag in progress (SPEC §9.1)
+  #fingers = new Map<number, Drag | undefined>(); // the fingers down, by number, each with its drag (SPEC §9.1)
+  #gesture: Gesture | undefined; // the gesture in progress (SPEC §9.8)
+  #kind: string = POINTER_MOUSE; // the kind of pointer the test plays with (usePointer)
+  #heardKind: string | undefined; // the kind the program last heard of (SPEC §9, pointer)
+  #touchDone = false; // a 0.9 touch a second finger ended: nothing more until every finger lifts
   #hovered: Surface | undefined; // the surface the pointer is on
   #alt = false;
   #commands: Message[] = [];
@@ -518,6 +607,10 @@ export class Host implements AsyncIterable<Uint8Array> {
     this.#hold = undefined;
     this.#clickRun = undefined;
     this.#drag = undefined;
+    this.#fingers.clear();
+    this.#touchDone = false;
+    this.#gesture = undefined;
+    this.#heardKind = undefined;
     this.#hovered = undefined;
     this.#caps = { ...this.#caps, v: VERSION };
     this.#queried = false;
@@ -659,6 +752,8 @@ export class Host implements AsyncIterable<Uint8Array> {
       if (m.get("s") === undefined) {
         this.#hold = undefined;
         this.#drag = undefined;
+        this.#fingers.clear();
+        this.#gesture = undefined;
         this.#surfaces.clear();
         this.#keyboard = undefined;
         return ok;
@@ -1072,8 +1167,9 @@ export class Host implements AsyncIterable<Uint8Array> {
     if (this.#buttons.size || this.#drag) return;
     const s = this.#target(surface);
     const el = this.#element(s, id);
+    this.#input(this.#kind);
     if (this.#alt1(s, keys)) return;
-    this.#click(s, el, true, 1, modBits(keys));
+    this.#click(s, el, this.#kind, 1, modBits(keys));
   }
 
   /**
@@ -1084,9 +1180,10 @@ export class Host implements AsyncIterable<Uint8Array> {
     if (this.#buttons.size || this.#drag) return;
     const s = this.#target(surface);
     const el = this.#element(s, id);
+    this.#input(this.#kind);
     if (this.#alt1(s, keys)) return;
-    this.#click(s, el, true, 1, modBits(keys));
-    this.#click(s, el, true, 2, modBits(keys));
+    this.#click(s, el, this.#kind, 1, modBits(keys));
+    this.#click(s, el, this.#kind, 2, modBits(keys));
   }
 
   /** Clicks the first link in a surface whose href is href, as written: for links with no id. It is click on that link. */
@@ -1095,17 +1192,18 @@ export class Host implements AsyncIterable<Uint8Array> {
     const s = this.#target(surface);
     const el = find(s.doc, (n) => isElement(n) && n.tagName === "a" && attr(n, "href") === href);
     if (!isElement(el)) throw new HostError("no-element", `no link to ${href} in ${s.name}`);
+    this.#input(this.#kind);
     if (this.#alt1(s, keys)) return;
-    this.#click(s, el, true, 1, modBits(keys));
+    this.#click(s, el, this.#kind, 1, modBits(keys));
   }
 
   // Whether a press is made with Alt held, which is the program's gesture
   // and not the surface's (SPEC §9.2): the pointer is then out of the
   // window (SPEC §9.4), and the surface hears nothing more.
-  #alt1(s: Surface, keys: readonly string[], button = BUTTON_PRIMARY): boolean {
+  #alt1(s: Surface, keys: readonly string[]): boolean {
     if ((modBits(keys) & MOD_ALT) === 0) return false;
     this.#leave(s);
-    if ((button === BUTTON_PRIMARY || button === BUTTON_SECONDARY || this.#caps.v !== "0.8") && this.#keyboard) this.#blur(this.#keyboard);
+    if (this.#keyboard) this.#blur(this.#keyboard);
     return true;
   }
 
@@ -1116,15 +1214,55 @@ export class Host implements AsyncIterable<Uint8Array> {
     return this.caps.has(feature);
   }
 
-  // A click on el: by the pointer, which presses first, or by the keyboard
-  // (key), which does not. count is its place in its run of clicks, which
-  // its detail carries from 2 on (SPEC §9), and mods the modifier keys
-  // held, as bits.
-  #click(s: Surface, el: El, pointer = true, count = 1, mods = 0) {
+  // Whether the session is 0.10's: its events carry the kind of pointer, a
+  // finger and cut, and its data-on reads gesture and wheel. A 0.9
+  // session's are 0.9's (SPEC §15; HOST.md §5).
+  #v10(): boolean {
+    return this.#caps.v !== "0.9";
+  }
+
+  // A word of data-on as the session reads it: gesture and wheel are 0.10's.
+  #listens(word: string): (n: El) => boolean {
+    return (word === "gesture" || word === "wheel") && !this.#v10() ? () => false : listens(word);
+  }
+
+  // A press, a touch or a scroll of a kind (SPEC §9): a program that asked
+  // (the query) hears pointer first, in a 0.10 session, when the kind is
+  // another than the one it last heard of.
+  #input(kind: string) {
+    if (this.#text || !this.#queried || !this.#v10() || kind === this.#heardKind) return;
+    this.#heardKind = kind;
+    this.#reply(encode([["a", "ev"], ["e", EVENT_POINTER]], pack({ pointer: kind }, DETAIL.get(EVENT_POINTER))));
+  }
+
+  // The kind of pointer as a detail's field: none from the keyboard
+  // (undefined), and none in a 0.9 session.
+  #kindOf(kind: string | undefined): { pointer?: string } {
+    return kind === undefined || !this.#v10() ? {} : { pointer: kind };
+  }
+
+  /**
+   * The kind of pointer the user plays with from now on (SPEC §9):
+   * POINTER_MOUSE at first, POINTER_PEN, POINTER_TOUCH, or a kind of a later
+   * version. A click, a press, a context menu, another button and a drag
+   * carry it, and the program, once it has queried, hears a pointer event
+   * at the next press of another kind than it last heard of. A finger's
+   * drag (fingerDragStart) is a touch, a gesture a touch or a touchpad's,
+   * and a wheel the mouse's, whatever this says.
+   */
+  usePointer(kind: string): void {
+    this.#kind = kind;
+  }
+
+  // A click on el: by a pointer of a kind, which presses first, or by the
+  // keyboard (kind undefined), which does not. count is its place in its run
+  // of clicks, which its detail carries from 2 on (SPEC §9), and mods the
+  // modifier keys held, as bits.
+  #click(s: Surface, el: El, kind: string | undefined, count = 1, mods = 0) {
     if (s.detached) throw this.#detachedError(s);
-    if (pointer && s.press && !closest(el, hyperlink)) this.#pressAt(s, el, mods);
+    if (kind !== undefined && s.press && !closest(el, hyperlink)) this.#pressAt(s, el, mods, kind);
     this.#pointerFocus(s, el);
-    if (!this.#activate(s, el, count, mods)) throw new HostError("no-report", "nothing with an id reports this click");
+    if (!this.#activate(s, el, count, mods, kind)) throw new HostError("no-report", "nothing with an id reports this click");
   }
 
   #pointerFocus(s: Surface, el: El | undefined) {
@@ -1134,7 +1272,7 @@ export class Host implements AsyncIterable<Uint8Array> {
     else if (this.#keyboard) this.#blur(this.#keyboard);
   }
 
-  #activate(s: Surface, el: El, count: number, mods: number): boolean {
+  #activate(s: Surface, el: El, count: number, mods: number, kind: string | undefined): boolean {
     const link = closest(el, hyperlink);
     if (link) {
       const url = resolve(s, link);
@@ -1155,6 +1293,7 @@ export class Host implements AsyncIterable<Uint8Array> {
       ...(url === "" ? {} : { url }),
       ...(value === undefined ? {} : { value }),
       ...areaOf(s, rep),
+      ...this.#kindOf(kind),
     };
     this.#event(s, "click", id, Object.keys(detail).length > 0 ? detail : undefined);
     if (submits(rep)) {
@@ -1176,8 +1315,9 @@ export class Host implements AsyncIterable<Uint8Array> {
     const el = id === "" ? undefined : this.#element(s, id);
     if (s.detached) throw this.#detachedError(s);
     if (!s.press) throw new HostError("no-press", "the surface did not ask for presses");
+    this.#input(this.#kind);
     if (this.#alt1(s, keys)) return;
-    this.#pressAt(s, el, modBits(keys));
+    this.#pressAt(s, el, modBits(keys), this.#kind);
   }
 
   /**
@@ -1189,19 +1329,11 @@ export class Host implements AsyncIterable<Uint8Array> {
     const s = this.#target(surface);
     const el = id === "" ? s.body() : this.#element(s, id);
     if (s.detached) throw this.#detachedError(s);
-    if (this.#buttons.size || this.#drag || !this.#otherButtonAllowed(s, keys, BUTTON_SECONDARY)) return;
-    if (this.#caps.v === "0.8") {
-      const on = closest(el, listens("secondary"));
-      if (on) this.#contextEvent(s, on, keys, c, r, true);
-      return;
-    }
+    if (this.#buttons.size || this.#drag) return;
+    this.#input(this.#kind);
+    if (!this.#otherButtonAllowed(s, keys)) return;
     const on = secondary ? this.#secondaryTarget(el) : closest(el, listens(EVENT_CONTEXT_MENU));
-    if (on && (!secondary || !listens("rightbutton")(on))) this.#contextEvent(s, on, keys, c, r);
-  }
-
-  /** Plays a secondary button's press in 0.8, or its context menu gesture in 0.9. */
-  secondaryPress(surface: string, id: string, c: number, r: number, keys: readonly string[] = []): void {
-    this.contextMenu(surface, id, c, r, keys);
+    if (on && (!secondary || !listens("rightbutton")(on))) this.#contextEvent(s, on, keys, c, r, this.#kind);
   }
 
   #secondaryTarget(el: El | undefined): El | undefined {
@@ -1216,20 +1348,22 @@ export class Host implements AsyncIterable<Uint8Array> {
     return closest(el, (n) => listens("aux")(n) && !hyperlink(n));
   }
 
-  #otherButtonAllowed(s: Surface, keys: readonly string[], button: number): boolean {
-    return !this.#alt1(s, keys, button) && (modBits(keys) & MOD_SHIFT) === 0;
+  #otherButtonAllowed(s: Surface, keys: readonly string[]): boolean {
+    return !this.#alt1(s, keys) && (modBits(keys) & MOD_SHIFT) === 0;
   }
 
-  #contextEvent(s: Surface, on: El, keys: readonly string[], c?: number, r?: number, legacy = false): void {
+  // A contextmenu on on: from a pointer of a kind, at the cell c, r, or from
+  // the menu key (no cell, no kind).
+  #contextEvent(s: Surface, on: El, keys: readonly string[], c?: number, r?: number, kind?: string): void {
     const t = attr(on, "id") ?? "";
     const mods = modBits(keys);
     const detail = {
-      ...(legacy ? { button: BUTTON_SECONDARY } : {}),
       ...(t === "" ? {} : areaOf(s, on)),
       ...(c === undefined ? {} : { c, r }),
       ...(mods === 0 ? {} : { mods }),
+      ...this.#kindOf(kind),
     };
-    this.#event(s, legacy ? "press" : EVENT_CONTEXT_MENU, t, Object.keys(detail).length === 0 ? undefined : detail);
+    this.#event(s, EVENT_CONTEXT_MENU, t, Object.keys(detail).length === 0 ? undefined : detail);
   }
 
   /**
@@ -1245,7 +1379,9 @@ export class Host implements AsyncIterable<Uint8Array> {
     const el = at(id);
     const release = at(releaseId);
     if (s.detached) throw this.#detachedError(s);
-    if (this.#buttons.size || this.#drag || this.#caps.v === "0.8" || !auxButton(button) || !this.#otherButtonAllowed(s, keys, button)) return;
+    if (this.#buttons.size || this.#drag || !auxButton(button)) return;
+    this.#input(this.#kind);
+    if (!this.#otherButtonAllowed(s, keys)) return;
     const on = this.#auxTarget(el, button);
     if (!on || this.#auxTarget(release, button) !== on) return;
     this.#auxEvent(s, on, button, c, r, releaseKeys);
@@ -1266,13 +1402,13 @@ export class Host implements AsyncIterable<Uint8Array> {
     });
   }
 
-  #pressAt(s: Surface, el: El | undefined, mods: number) {
+  #pressAt(s: Surface, el: El | undefined, mods: number, kind: string) {
     const n = closest(el, (n) => attr(n, "id") !== undefined);
     const id = n ? attr(n, "id")! : "";
     // The detail is the element's cells, which this host knows only from
-    // the test (setArea), and the modifiers held; with neither, there is
-    // none (SPEC §9).
-    const detail = { ...areaOf(s, n), ...(mods !== 0 ? { mods } : {}) };
+    // the test (setArea), the modifiers held, and the kind of pointer; a 0.9
+    // session's press with none of the first two has none (SPEC §9).
+    const detail = { ...areaOf(s, n), ...(mods !== 0 ? { mods } : {}), ...this.#kindOf(kind) };
     this.#event(s, "press", id, Object.keys(detail).length > 0 ? detail : undefined);
   }
 
@@ -1452,7 +1588,7 @@ export class Host implements AsyncIterable<Uint8Array> {
     const el = s.focusedNode;
     const platform = platformOf(this.caps);
     const reader = keyReader(el);
-    const km = resolveKeymap(platform, reader, ...keymaps(el, s.body(), this.#caps.v === "0.8"));
+    const km = resolveKeymap(platform, reader, ...keymaps(el, s.body()));
     if (name === "tab" && shiftOnly) {
       if (km.program(key)) return false;
       this.#tab(s, mods.length > 0);
@@ -1463,7 +1599,7 @@ export class Host implements AsyncIterable<Uint8Array> {
       return false;
     }
     if (!el) return false;
-    if (this.#caps.v !== "0.8" && (key === "context_menu" || key === "shift+f10") && km.lookup(key) === undefined) {
+    if ((key === "context_menu" || key === "shift+f10") && km.lookup(key) === undefined) {
       const on = closest(el, listens(EVENT_CONTEXT_MENU));
       if (on) {
         this.#contextEvent(s, on, []);
@@ -1488,7 +1624,7 @@ export class Host implements AsyncIterable<Uint8Array> {
     if (reader === "button") {
       if (name !== "space" && name !== "enter") return false;
       try {
-        this.#click(s, el, false, 1, mods.includes("shift") ? MOD_SHIFT : 0);
+        this.#click(s, el, undefined, 1, mods.includes("shift") ? MOD_SHIFT : 0);
       } catch (e) {
         if (!(e instanceof HostError)) throw e; // nothing with an id reports it
       }
@@ -1655,37 +1791,38 @@ export class Host implements AsyncIterable<Uint8Array> {
     if (this.#buttons.has(button)) return;
     this.#buttons.add(button);
     if (this.#buttons.size !== 1 || this.#drag) return;
+    // A press counts for the kind, in the cells and with Alt held as well.
+    this.#input(this.#kind);
     const s = this.#pointerSurface(hit);
     const primary = button === BUTTON_PRIMARY;
     if (!s) {
       if (primary && this.#keyboard) this.#blur(this.#keyboard);
       return;
     }
-    if (this.#alt1(s, keys, button)) return;
+    if (this.#alt1(s, keys)) return;
     const start = this.#pointerElement(s, hit);
-    const hold = { s, start, button, hit, keys };
+    const kind = this.#kind;
+    const hold = { s, start, button, hit, keys, kind };
     const c = Math.floor(hit.x), r = Math.floor(hit.y);
     if (primary) {
       this.#hold = hold;
-      if (s.press && !closest(start, hyperlink)) this.#pressAt(s, start, modBits(keys));
+      if (s.press && !closest(start, hyperlink)) this.#pressAt(s, start, modBits(keys), kind);
       const drag = closest(start, listens("drag"));
-      if (drag) this.#beginDrag(s, drag, button, c, r, this.#pointerSteps(s, drag, hit), keys);
+      if (drag) this.#beginDrag(s, drag, button, c, r, this.#pointerSteps(s, drag, hit), keys, kind);
       this.#pointerFocus(s, start);
       return;
     }
     if (!auxButton(button) || (modBits(keys) & MOD_SHIFT) !== 0) return;
-    const legacy = this.#caps.v === "0.8";
-    const secondary = button === BUTTON_SECONDARY;
-    const aux = legacy ? undefined : this.#auxTarget(start, button);
+    const aux = this.#auxTarget(start, button);
     if (aux) {
       this.#hold = { ...hold, aux };
       return;
     }
-    if (!secondary) return;
-    const menu = legacy ? closest(start, listens("secondary")) : this.#secondaryTarget(start);
-    if (menu && (legacy || listens(EVENT_CONTEXT_MENU)(menu))) {
+    if (button !== BUTTON_SECONDARY) return;
+    const menu = this.#secondaryTarget(start);
+    if (menu && listens(EVENT_CONTEXT_MENU)(menu)) {
       this.#hold = hold;
-      this.#contextEvent(s, menu, keys, c, r, legacy);
+      this.#contextEvent(s, menu, keys, c, r, kind);
     }
   }
 
@@ -1701,13 +1838,13 @@ export class Host implements AsyncIterable<Uint8Array> {
     if (!this.#drag && aux && listens("drag")(aux)) {
       const { w = 9, h = 18 } = this.caps.cellCss ?? {};
       if (Math.hypot((hit.x - hold.hit.x) * w, (hit.y - hold.hit.y) * h) > 8) {
-        this.#beginDrag(s, aux, button, Math.floor(hold.hit.x), Math.floor(hold.hit.y), this.#pointerSteps(s, aux, hold.hit), hold.keys);
+        this.#beginDrag(s, aux, button, Math.floor(hold.hit.x), Math.floor(hold.hit.y), this.#pointerSteps(s, aux, hold.hit), hold.keys, hold.kind);
       }
     }
     if (this.#drag) {
       const el = this.#pointerElement(s, hit);
       const [x, y, tx, ty] = this.#pointerDragSteps(this.#drag, el, hit);
-      this.#dragMove(el, Math.floor(hit.x), Math.floor(hit.y), x, y, tx, ty, keys);
+      this.#dragMove(this.#drag, el, Math.floor(hit.x), Math.floor(hit.y), x, y, tx, ty, keys);
     }
   }
 
@@ -1717,22 +1854,22 @@ export class Host implements AsyncIterable<Uint8Array> {
     const hold = this.#hold;
     if (hold?.button === button) {
       this.#hold = undefined;
-      const { s, start, aux } = hold;
+      const { s, start, aux, kind } = hold;
       const el = this.#pointerElement(s, hit);
       const c = Math.floor(hit.x), r = Math.floor(hit.y);
       const drag = this.#drag;
       if (drag) {
         const [x, y, tx, ty] = this.#pointerDragSteps(drag, el, hit);
-        const [, , own] = this.#over(el);
-        this.#dragEnd(el, c, r, x, y, tx, ty, keys, false);
+        const [, own] = this.#over(drag, el);
+        this.#dragEnd(drag, el, c, r, x, y, tx, ty, keys, false);
         if (button === BUTTON_PRIMARY && own === drag.id && reportsClick(drag.start)) {
-          this.#pointerActivate(s, drag.start, keys, count);
+          this.#pointerActivate(s, drag.start, keys, count, kind);
         }
       } else if (aux && this.#auxTarget(el, button) === aux) {
         this.#auxEvent(s, aux, button, c, r, keys);
       } else if (button === BUTTON_PRIMARY && start && el) {
         const rep = closest(start, reportsClick);
-        if (rep && rep === closest(el, reportsClick)) this.#pointerActivate(s, rep, keys, count);
+        if (rep && rep === closest(el, reportsClick)) this.#pointerActivate(s, rep, keys, count, kind);
       }
       // The holding surface reports the release after its other events.
       // A different surface first reports hover on the next move.
@@ -1748,11 +1885,11 @@ export class Host implements AsyncIterable<Uint8Array> {
     this.unhover();
   }
 
-  #pointerActivate(s: Surface, el: El, keys: readonly string[], count: number) {
+  #pointerActivate(s: Surface, el: El, keys: readonly string[], count: number, kind: string) {
     const run = this.#clickRun;
     const reported = count > 1 && run?.el === el ? run.count + 1 : 1;
     this.#clickRun = { el, count: reported };
-    this.#activate(s, el, reported, modBits(keys));
+    this.#activate(s, el, reported, modBits(keys), kind);
   }
 
   #pointerSurface(hit: PointerHit): Surface | undefined {
@@ -1792,7 +1929,7 @@ export class Host implements AsyncIterable<Uint8Array> {
   }
 
   #pointerDragSteps(d: Drag, el: El | undefined, hit: PointerHit): [number, number, number, number] {
-    const [, t] = this.#over(el);
+    const [t] = this.#over(d, el);
     const target = t ? d.s.byId(t) : undefined;
     const origin = find(d.s.doc, (node) => node === d.start);
     const [x, y] = origin ? this.#pointerSteps(d.s, d.start, hit) : [d.x, d.y];
@@ -1800,11 +1937,26 @@ export class Host implements AsyncIterable<Uint8Array> {
     return [x, y, tx, ty];
   }
 
+  // What ends a drag early ends each drag of the surface, each finger's, and
+  // its gesture (SPEC §9.1, §9.8): reported, or dropped where the surface
+  // reports nothing more. A finger whose drag ends is still down.
   #cancelPointer(s: Surface, report: boolean) {
     if (this.#hold?.s === s) this.#hold = undefined;
-    if (this.#drag?.s !== s) return;
-    if (report) this.#cutDrag();
-    else this.#drag = undefined;
+    const d = this.#drag;
+    if (d?.s === s) {
+      this.#drag = undefined;
+      if (report) this.#cutDrag(d);
+    }
+    for (const [f, fd] of this.#fingers) {
+      if (fd?.s !== s) continue;
+      this.#fingers.set(f, undefined);
+      if (report) this.#cutDrag(fd);
+    }
+    const g = this.#gesture;
+    if (g?.s === s) {
+      this.#gesture = undefined;
+      if (report) this.#event(s, EVENT_GESTURE_END, g.t, gestureDetail(g));
+    }
   }
 
   /**
@@ -1843,25 +1995,35 @@ export class Host implements AsyncIterable<Uint8Array> {
       return;
     }
     const primary = button === BUTTON_PRIMARY;
+    if (!primary && !auxButton(button)) return;
+    const kind = this.#kind;
+    this.#input(kind);
     if (primary) {
       if (this.#alt1(s, keys)) return;
-      if (s.press) this.#pressAt(s, el, modBits(keys));
-    } else if (this.#caps.v === "0.8" || !auxButton(button) || !this.#otherButtonAllowed(s, keys, button)) return;
+      if (s.press) this.#pressAt(s, el, modBits(keys), kind);
+    } else if (!this.#otherButtonAllowed(s, keys)) return;
     const aux = primary ? undefined : this.#auxTarget(el, button);
     const on = primary ? closest(el, listens("drag")) : aux && listens("drag")(aux) ? aux : undefined;
-    if (on) this.#beginDrag(s, on, button, c, r, [x, y], keys);
+    if (on) this.#beginDrag(s, on, button, c, r, [x, y], keys, kind);
     if (primary) this.#pointerFocus(s, el);
     if (!this.#drag) throw new HostError("no-report", "no element with an id opts in to drags");
   }
 
-  #beginDrag(s: Surface, el: El, button: number, c: number, r: number, at: [number, number], keys: readonly string[]) {
+  // Begins a drag of el by a pointer of a kind, or by a finger: the mouse's
+  // or the pen's is the drag in progress, a finger's that finger's.
+  #beginDrag(s: Surface, el: El, button: number, c: number, r: number, at: [number, number], keys: readonly string[], kind: string, finger?: number): Drag | undefined {
     const id = attr(el, "id");
-    if (!id) return;
+    if (!id) return undefined;
     const n = steps(el);
     const [x, y] = clampSteps(n, ...at);
-    const d: Drag = { s, button, start: el, id, t: id, c, r, n, x, y, tn: [0, 0], tx: 0, ty: 0 };
-    this.#drag = d;
-    this.#event(s, "dragstart", id, { ...dragDetail(d, c, r, keys), ...(button === BUTTON_PRIMARY ? {} : { button }) });
+    const d: Drag = { s, button, pointer: kind, start: el, id, t: id, c, r, n, x, y, tn: [0, 0], tx: 0, ty: 0 };
+    if (finger === undefined) this.#drag = d;
+    else {
+      d.finger = finger;
+      this.#fingers.set(finger, d);
+    }
+    this.#event(s, "dragstart", id, { ...this.#dragDetail(d, c, r, keys), ...this.#kindOf(kind), ...(button === BUTTON_PRIMARY ? {} : { button }) });
+    return d;
   }
 
   /**
@@ -1874,7 +2036,7 @@ export class Host implements AsyncIterable<Uint8Array> {
    */
   dragMove(id: string, c: number, r: number, keys: string[] = []): void {
     const d = this.#current();
-    this.#dragMove(id, c, r, d.x, d.y, d.tx, d.ty, keys);
+    this.#dragMove(d, id, c, r, d.x, d.y, d.tx, d.ty, keys);
   }
 
   /**
@@ -1883,7 +2045,7 @@ export class Host implements AsyncIterable<Uint8Array> {
    */
   dragMoveStep(id: string, c: number, r: number, x: number, y: number, keys: string[] = []): void {
     const d = this.#current();
-    this.#dragMove(id, c, r, x, y, d.tx, d.ty, keys);
+    this.#dragMove(d, id, c, r, x, y, d.tx, d.ty, keys);
   }
 
   /**
@@ -1896,18 +2058,18 @@ export class Host implements AsyncIterable<Uint8Array> {
    */
   dragOver(id: string, c: number, r: number, tx: number, ty: number, keys: string[] = []): void {
     const d = this.#current();
-    this.#dragMove(id, c, r, d.x, d.y, tx, ty, keys);
+    this.#dragMove(d, id, c, r, d.x, d.y, tx, ty, keys);
   }
 
-  #dragMove(id: string | El | undefined, c: number, r: number, x: number, y: number, tx: number, ty: number, keys: string[]): void {
-    const [d, t] = this.#over(id);
+  #dragMove(d: Drag, id: string | El | undefined, c: number, r: number, x: number, y: number, tx: number, ty: number, keys: readonly string[]): void {
+    const [t] = this.#over(d, id);
     [x, y] = clampSteps(d.n, x, y);
     const tn = this.#targetSteps(d, t);
     [tx, ty] = clampSteps(tn, tx, ty);
     const unchanged = t === d.t && (t !== "" || (c === d.c && r === d.r)) && x === d.x && y === d.y && tx === d.tx && ty === d.ty;
     Object.assign(d, { t, c, r, x, y, tn, tx, ty });
     if (unchanged) return;
-    this.#event(d.s, "drag", t, dragDetail(d, c, r, keys));
+    this.#event(d.s, "drag", t, this.#dragDetail(d, c, r, keys));
   }
 
   /**
@@ -1919,32 +2081,33 @@ export class Host implements AsyncIterable<Uint8Array> {
    */
   dragEnd(id: string, c: number, r: number, keys: string[] = []): void {
     const d = this.#current();
-    this.#dragEnd(id, c, r, d.x, d.y, d.tx, d.ty, keys);
+    this.#dragEnd(d, id, c, r, d.x, d.y, d.tx, d.ty, keys);
   }
 
   /** dragEnd with the pointer at step x, y of the element the drag began on (dragStartStep). */
   dragEndStep(id: string, c: number, r: number, x: number, y: number, keys: string[] = []): void {
     const d = this.#current();
-    this.#dragEnd(id, c, r, x, y, d.tx, d.ty, keys);
+    this.#dragEnd(d, id, c, r, x, y, d.tx, d.ty, keys);
   }
 
   /** dragEnd with the pointer at step tx, ty of t (dragOver). */
   dragEndOver(id: string, c: number, r: number, tx: number, ty: number, keys: string[] = []): void {
     const d = this.#current();
-    this.#dragEnd(id, c, r, d.x, d.y, tx, ty, keys);
+    this.#dragEnd(d, id, c, r, d.x, d.y, tx, ty, keys);
   }
 
-  #dragEnd(id: string | El | undefined, c: number, r: number, x: number, y: number, tx: number, ty: number, keys: string[], activate = true): void {
-    const [d, t, own] = this.#over(id);
+  #dragEnd(d: Drag, id: string | El | undefined, c: number, r: number, x: number, y: number, tx: number, ty: number, keys: readonly string[], activate = true): void {
+    const [t, own] = this.#over(d, id);
     [d.x, d.y] = clampSteps(d.n, x, y);
     d.tn = this.#targetSteps(d, t);
     [d.tx, d.ty] = clampSteps(d.tn, tx, ty);
-    this.#drag = undefined;
-    this.#event(d.s, "dragend", t, dragDetail(d, c, r, keys));
+    if (d.finger === undefined) this.#drag = undefined;
+    else this.#fingers.set(d.finger, undefined);
+    this.#event(d.s, "dragend", t, this.#dragDetail(d, c, r, keys));
     if (activate && d.button === BUTTON_PRIMARY && own === d.id && reportsClick(d.start)) {
       const v = attr(d.start, "value");
       const m = modBits(keys);
-      const detail = { ...(m !== 0 ? { mods: m } : {}), ...(v === undefined ? {} : { value: v }) };
+      const detail = { ...(m !== 0 ? { mods: m } : {}), ...(v === undefined ? {} : { value: v }), ...this.#kindOf(d.pointer) };
       this.#event(d.s, "click", d.id, Object.keys(detail).length > 0 ? detail : undefined);
     }
   }
@@ -1964,13 +2127,12 @@ export class Host implements AsyncIterable<Uint8Array> {
   // outward: t, the nearest element with an id and drag or drop in its
   // data-on; and own, the nearest with an id and drag, for whether the
   // release is a click.
-  #over(target: string | El | undefined): [Drag, string, string] {
-    const d = this.#current();
+  #over(d: Drag, target: string | El | undefined): [string, string] {
     const el = typeof target === "string" ? (target === "" ? undefined : this.#element(d.s, target)) : target;
     const withId = (on: (n: El) => boolean) => attr(closest(el, (n) => attr(n, "id") !== undefined && on(n)), "id") ?? "";
     const own = withId(listens("drag"));
     const t = withId((n) => listens("drag")(n) || listens("drop")(n));
-    return [d, t, own];
+    return [t, own];
   }
 
   // t's data-steps, when t has drop in its data-on.
@@ -1979,13 +2141,224 @@ export class Host implements AsyncIterable<Uint8Array> {
     return el && listens("drop")(el) ? steps(el) : [0, 0];
   }
 
-  // Ends the drag in progress early (SPEC §9.1): dragend, with no target, the
-  // last cell the pointer was on, and no step in t.
-  #cutDrag() {
-    const d = this.#drag!;
-    this.#drag = undefined;
+  // Ends a drag early (SPEC §9.1): dragend, with no target, the last cell
+  // the pointer was on, no step in t, and cut, which a 0.9 session lacks.
+  #cutDrag(d: Drag) {
     d.tn = [0, 0];
-    this.#event(d.s, "dragend", "", dragDetail(d, d.c, d.r, []));
+    this.#event(d.s, "dragend", "", { ...this.#dragDetail(d, d.c, d.r, []), ...(this.#v10() ? { cut: true } : {}) });
+  }
+
+  // A drag event's detail: the cell, the modifier keys held as bits (left
+  // out when none is), the step along each axis the element counts, and t,
+  // and a touch's finger, which a 0.9 session lacks.
+  #dragDetail(d: Drag, c: number, r: number, keys: readonly string[]): Record<string, unknown> {
+    const detail: Record<string, unknown> = { c, r };
+    const mods = modBits(keys);
+    if (mods !== 0) detail.mods = mods;
+    if (d.n[0] > 0) detail.x = d.x;
+    if (d.n[1] > 0) detail.y = d.y;
+    if (d.tn[0] > 0) detail.tx = d.tx;
+    if (d.tn[1] > 0) detail.ty = d.ty;
+    if (d.finger !== undefined && this.#v10()) detail.finger = d.finger;
+    return detail;
+  }
+
+  // --- fingers, gestures and the wheel (SPEC §9.1, §9.8, §9.9) --------------------
+
+  /**
+   * Touches the element with an id with a finger that drags it (SPEC §9.1):
+   * a touch on an element that opts in, whose touch-action allows no pan
+   * along its first move, at the surface's cell c, r. The host lays nothing
+   * out, so the test says the finger drags. The program, once it has
+   * queried, hears pointer first if the last kind it heard was not touch;
+   * then press, if the surface asked; then dragstart, from the nearest
+   * element from it outward with drag in its data-on, with the touch's kind
+   * and its finger; then the keyboard moves as a click moves it. Returns the
+   * finger, the lowest number no finger down holds, which fingerDragMove
+   * and fingerDragEnd take. Each finger drags on its own beside the others,
+   * on this surface or another.
+   *
+   * In a 0.9 session a touch's drag is 0.9's: its events carry no finger,
+   * and a second finger ends the first's drag, with no t and no cut, and
+   * nothing more is reported until every finger lifts. Throws "no-report"
+   * where no element with an id opts in to drags. A touch with Alt held is
+   * never a drag, and reports nothing.
+   */
+  fingerDragStart(surface: string, id: string, c: number, r: number, options: TouchOptions = {}): number {
+    const s = this.#target(surface);
+    const el = this.#element(s, id);
+    if (s.detached) throw this.#detachedError(s);
+    let finger = 0;
+    while (this.#fingers.has(finger)) finger++;
+    const second = this.#fingers.size > 0;
+    this.#fingers.set(finger, undefined);
+    this.#input(POINTER_TOUCH);
+    const keys = options.keys ?? [];
+    if (!this.#v10() && second) {
+      // A second finger ends a 0.9 touch's drag, and nothing more is heard
+      // until every finger lifts (HOST.md §5).
+      this.#touchDone = true;
+      for (const [f, d] of this.#fingers) {
+        if (!d) continue;
+        this.#fingers.set(f, undefined);
+        d.tn = [0, 0];
+        this.#event(d.s, "dragend", "", this.#dragDetail(d, d.c, d.r, []));
+      }
+    }
+    if (this.#touchDone || this.#gesture || (modBits(keys) & MOD_ALT) !== 0) return finger;
+    if (s.press) this.#pressAt(s, el, modBits(keys), POINTER_TOUCH);
+    const on = closest(el, listens("drag"));
+    const d = on && this.#beginDrag(s, on, BUTTON_PRIMARY, c, r, [options.x ?? 0, options.y ?? 0], keys, POINTER_TOUCH, finger);
+    this.#pointerFocus(s, el);
+    if (!d) {
+      this.#fingers.delete(finger);
+      if (this.#fingers.size === 0) this.#touchDone = false;
+      throw new HostError("no-report", "no element with an id opts in to drags");
+    }
+    return finger;
+  }
+
+  /**
+   * Moves a finger's drag onto the element with an id, or onto none (""), at
+   * the surface's cell c, r, as dragMove does the mouse's, with the steps in
+   * options where the element or t counts them. A finger whose drag ended
+   * early moves nothing. Throws "no-drag" for a finger that is not down.
+   */
+  fingerDragMove(finger: number, id: string, c: number, r: number, options: TouchOptions = {}): void {
+    const d = this.#finger(finger);
+    if (d) this.#dragMove(d, id, c, r, options.x ?? d.x, options.y ?? d.y, options.tx ?? d.tx, options.ty ?? d.ty, options.keys ?? []);
+  }
+
+  /**
+   * Lifts a finger over the element with an id, or none (""), at the
+   * surface's cell c, r: its drag's dragend, and the click of the element it
+   * began on, if it lifts there and that reports clicks. A finger whose drag
+   * ended early lifts with nothing reported. Throws "no-drag" for a finger
+   * that is not down.
+   */
+  fingerDragEnd(finger: number, id: string, c: number, r: number, options: TouchOptions = {}): void {
+    const d = this.#finger(finger);
+    if (d) this.#dragEnd(d, id, c, r, options.x ?? d.x, options.y ?? d.y, options.tx ?? d.tx, options.ty ?? d.ty, options.keys ?? []);
+    this.#fingers.delete(finger);
+    if (this.#fingers.size === 0) this.#touchDone = false;
+  }
+
+  #finger(finger: number): Drag | undefined {
+    if (!this.#fingers.has(finger)) throw new HostError("no-drag", `no finger ${finger} is down`);
+    return this.#fingers.get(finger);
+  }
+
+  /** The fingers down, by number in order, each with whether it drags: for a test that checks how the host numbered them. */
+  get fingers(): ReadonlyMap<number, boolean> {
+    return new Map([...this.#fingers].sort(([a], [b]) => a - b).map(([f, d]) => [f, d !== undefined]));
+  }
+
+  /**
+   * Starts a gesture on the element with an id (SPEC §9.8): two fingers or
+   * more on it, one of them past the tap slop, or with touchpad a
+   * touchpad's pinch over it, the fingers' centre at the surface's cell c,
+   * r. The gesture is the nearest element from it outward with gesture in
+   * its data-on, and reports only where that has an id. A touch's gesture
+   * first ends each finger's drag of the surface, with cut. The program,
+   * once it has queried, hears pointer first where the kind changed; then
+   * gesturestart, with the cell, the fingers, the modifier keys, the kind
+   * (touch, or the mouse's for a touchpad) and the centre's step in an
+   * element with data-steps. A 0.9 session reads no gesture in data-on, and
+   * hears nothing of it.
+   */
+  gestureStart(surface: string, id: string, c: number, r: number, options: GestureOptions = {}): void {
+    const s = this.#target(surface);
+    const el = this.#element(s, id);
+    if (s.detached) throw this.#detachedError(s);
+    if (this.#gesture) throw new HostError("gesturing", "a gesture is already in progress");
+    const kind = options.touchpad ? POINTER_MOUSE : POINTER_TOUCH;
+    this.#input(kind);
+    const on = closest(el, this.#listens("gesture"));
+    const t = attr(on, "id") ?? "";
+    if (!on || t === "") return;
+    if (!options.touchpad) {
+      for (const [f, d] of this.#fingers) {
+        if (d?.s !== s) continue;
+        this.#fingers.set(f, undefined);
+        this.#cutDrag(d);
+      }
+    }
+    const n = steps(on);
+    const [x, y] = clampSteps(n, options.x ?? 0, options.y ?? 0);
+    const g: Gesture = { s, t, n, pointer: kind, fingers: options.fingers ?? 2, scale: 1, angle: 0, c, r, x, y };
+    this.#gesture = g;
+    const mods = modBits(options.keys ?? []);
+    const { scale: _s, angle: _a, ...where } = gestureDetail(g);
+    this.#event(s, EVENT_GESTURE_START, t, { ...where, ...(mods === 0 ? {} : { mods }), pointer: kind });
+  }
+
+  /**
+   * The gesture's transform changed (SPEC §9.8): gesture, with the scale and
+   * the angle since the start (degrees, clockwise, counted on past a turn),
+   * and where the centre is now. What move leaves out stays as it was.
+   * With no gesture in progress, as where none reported or in a 0.9
+   * session, it does nothing.
+   */
+  gestureMove(move: GestureMove): void {
+    const g = this.#gesture;
+    if (!g) return;
+    updateGesture(g, move);
+    this.#event(g.s, EVENT_GESTURE, g.t, gestureDetail(g));
+  }
+
+  /**
+   * Ends the gesture (SPEC §9.8): fewer than two fingers are left, or the
+   * touchpad's pinch ended. gestureend carries the transform at the end, and
+   * the fingers that made it.
+   */
+  gestureEnd(move: GestureMove = {}): void {
+    const g = this.#gesture;
+    if (!g) return;
+    this.#gesture = undefined;
+    updateGesture(g, move);
+    this.#event(g.s, EVENT_GESTURE_END, g.t, gestureDetail(g));
+  }
+
+  /** Whether a gesture is in progress. */
+  get gesturing(): boolean {
+    return this.#gesture !== undefined;
+  }
+
+  /**
+   * Turns the mouse's wheel, or scrolls a touchpad, by dx and dy CSS pixels,
+   * positive to the right and down, with the pointer at the hit (SPEC §9.9);
+   * a notched wheel's line is a cell's height down and its width across.
+   * Over an element with wheel in its data-on, or one inside it, the wheel
+   * is the nearest such element's: nothing scrolls, and where it has an id
+   * the program hears wheel, with the pixels, the pointer's cell and its
+   * step in an element with data-steps, the modifier keys, Ctrl included,
+   * the mouse's kind, and precise. Returns whether the wheel went on to the
+   * terminal, as anywhere else it does here, where nothing scrolls: a 0.9
+   * session reads no wheel in data-on. A scroll counts for the kind, so the
+   * program, once it has queried, hears pointer first where the kind
+   * changed.
+   */
+  wheel(hit: PointerHit, dx: number, dy: number, options: WheelOptions = {}): boolean {
+    if (this.#text) return true;
+    this.#input(POINTER_MOUSE);
+    const s = this.#pointerSurface(hit);
+    if (!s) return true;
+    const on = closest(this.#pointerElement(s, hit), this.#listens("wheel"));
+    if (!on) return true;
+    const t = attr(on, "id") ?? "";
+    if (t === "") return false;
+    const n = steps(on);
+    const [x, y] = clampSteps(n, ...this.#pointerSteps(s, on, hit));
+    const mods = modBits(options.keys ?? []);
+    this.#event(s, EVENT_WHEEL, t, {
+      dx, dy, c: Math.floor(hit.x), r: Math.floor(hit.y),
+      ...(n[0] > 0 ? { x } : {}),
+      ...(n[1] > 0 ? { y } : {}),
+      ...(mods === 0 ? {} : { mods }),
+      pointer: POINTER_MOUSE,
+      precise: options.precise ?? false,
+    });
+    return false;
   }
 
   /**
@@ -2199,6 +2572,8 @@ export class Host implements AsyncIterable<Uint8Array> {
     this.#hold = undefined;
     this.#clickRun = undefined;
     this.#drag = undefined;
+    this.#fingers.clear();
+    this.#gesture = undefined;
   }
 
   // --- inspection ---------------------------------------------------------------
@@ -2301,17 +2676,28 @@ function modBits(keys: readonly string[]): number {
   return bits;
 }
 
-// A drag event's detail: the cell, the modifier keys held as bits (left out
-// when none is), and the step along each axis the element counts, and t.
-function dragDetail(d: Drag, c: number, r: number, keys: readonly string[]) {
-  const detail: Record<string, unknown> = { c, r };
-  const mods = modBits(keys);
-  if (mods !== 0) detail.mods = mods;
-  if (d.n[0] > 0) detail.x = d.x;
-  if (d.n[1] > 0) detail.y = d.y;
-  if (d.tn[0] > 0) detail.tx = d.tx;
-  if (d.tn[1] > 0) detail.ty = d.ty;
-  return detail;
+// A gesture's and a gestureend's detail: the transform since the start, the
+// centre's cell, its step along each axis the element counts, and the
+// fingers (SPEC §9.8).
+function gestureDetail(g: Gesture): Record<string, unknown> {
+  return {
+    scale: g.scale,
+    angle: g.angle,
+    c: g.c,
+    r: g.r,
+    ...(g.n[0] > 0 ? { x: g.x } : {}),
+    ...(g.n[1] > 0 ? { y: g.y } : {}),
+    fingers: g.fingers,
+  };
+}
+
+function updateGesture(g: Gesture, m: GestureMove) {
+  g.scale = m.scale ?? g.scale;
+  g.angle = m.angle ?? g.angle;
+  g.c = m.c ?? g.c;
+  g.r = m.r ?? g.r;
+  g.fingers = m.fingers ?? g.fingers;
+  [g.x, g.y] = clampSteps(g.n, m.x ?? g.x, m.y ?? g.y);
 }
 
 // A step kept within counts n, 0 along an axis n does not count.

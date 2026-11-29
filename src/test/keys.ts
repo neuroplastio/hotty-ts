@@ -32,12 +32,12 @@ export function textField(el: Element): boolean {
 }
 
 /** Own and inner values for the focused element, or for the body after focus fixup. */
-export function keymaps(focused: Element | undefined, body: Element | undefined, legacy: boolean): [string, ...string[]] {
+export function keymaps(focused: Element | undefined, body: Element | undefined): [string, ...string[]] {
   const el = focused ?? body;
   const inner: string[] = [];
   closest(el, (n) => {
     if (n !== focused) {
-      const value = attr(n, legacy ? "data-keys" : "data-keys-inner");
+      const value = attr(n, "data-keys-inner");
       if (value !== undefined) inner.unshift(value);
     }
     return false;

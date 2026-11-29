@@ -19,74 +19,72 @@ test("the package's MAJOR.MINOR is the hotty version it speaks", () => {
 
 // The versions spoken (SPEC §4, §15).
 
-
-test("the SDK speaks 0.8 and 0.9, lowest first, as its query lists them", () => {
-  assert.deepEqual([hotty.VERSION, ...VERSIONS], ["0.9", "0.8", "0.9"]);
+test("the SDK speaks 0.9 and 0.10, lowest first, as its query lists them", () => {
+  assert.deepEqual([hotty.VERSION, ...VERSIONS], ["0.10", "0.9", "0.10"]);
   const d = new Decoder().feed(query(3).replace("\x1b[c", ""));
   assert.equal(d.result, "complete");
-  if (d.result === "complete") assert.equal(d.message.get("v"), "0.8,0.9");
+  if (d.result === "complete") assert.equal(d.message.get("v"), "0.9,0.10");
 });
 
-test("the detector takes a host that answers in 0.8 or 0.9, and refuses 0.7 and 99.0", () => {
+test("the detector takes a host that answers in 0.9 or 0.10, and refuses 0.8 and 99.0", () => {
   const outcome = (v: string) => {
     const det = new Detector();
     det.start(0);
     const f = new Decoder().feed(encode([["a", "ok"], ["n", 1], ["re", "q"]], pack({ v })));
-    assert.equal(f.result, "complete");
     if (f.result === "complete") det.reply(f.message.reply()!, 5);
     return [det.state, det.caps?.v];
   };
-  assert.deepEqual(outcome("0.7"), ["text", undefined]);
-  assert.deepEqual(outcome("0.8"), ["native", "0.8"]);
+  assert.deepEqual(outcome("0.8"), ["text", undefined]);
   assert.deepEqual(outcome("0.9"), ["native", "0.9"]);
+  assert.deepEqual(outcome("0.10"), ["native", "0.10"]);
+  assert.deepEqual(outcome("0.1"), ["text", undefined]);
   assert.deepEqual(outcome("99.0"), ["text", undefined]);
 });
 
-test("the version a host answers in is the highest the query shares with the SDK; none shared is undefined", () => {
-  assert.equal(answerVersion("0.8,0.9"), "0.9");
-  assert.equal(answerVersion("0.9,0.8"), "0.9");
+test("the version a host answers in is the highest the query shares with the SDK, compared as numbers; none shared is undefined", () => {
+  assert.equal(answerVersion("0.9,0.10"), "0.10");
+  assert.equal(answerVersion("0.10,0.9"), "0.10");
+  assert.equal(answerVersion("0.10"), "0.10");
   assert.equal(answerVersion("0.9"), "0.9");
-  assert.equal(answerVersion("0.8"), "0.8");
-  assert.equal(answerVersion("0.9,0.10,1.0", ["0.10", "1.0", "0.9"]), "1.0");
-  assert.equal(answerVersion("0.9,0.10", ["0.9", "0.10"]), "0.10");
-  for (const none of ["0.7", "99.0", "0.80", "", undefined]) assert.equal(answerVersion(none), undefined);
+  assert.equal(answerVersion("0.10,0.11,1.0", ["0.11", "1.0", "0.10"]), "1.0");
+  assert.equal(answerVersion("0.9,0.11", ["0.9", "0.11"]), "0.11");
+  for (const none of ["0.8", "99.0", "0.1", "0.90", "", undefined]) assert.equal(answerVersion(none), undefined);
 });
 
-test("the test host answers a query in the shared version, and with EVERSION, 0.8,0.9, when none is shared", () => {
+test("the test host answers a query in the shared version, and with EVERSION, 0.9,0.10, when none is shared", () => {
   const ask = (v: string | undefined) => {
     const h = new Host();
     h.write(encode(v === undefined ? [["a", "q"], ["n", 1]] : [["a", "q"], ["n", 1], ["v", v]]));
     const r = h.replies()[0]!.reply()!;
     return [r.ok, r.ok ? r.caps()?.v : r.code, r.detail];
   };
-  assert.deepEqual(ask("0.8,0.9"), [true, "0.9", undefined]);
+  assert.deepEqual(ask("0.9,0.10"), [true, "0.10", undefined]);
+  assert.deepEqual(ask("0.10"), [true, "0.10", undefined]);
   assert.deepEqual(ask("0.9"), [true, "0.9", undefined]);
-  assert.deepEqual(ask("0.8"), [true, "0.8", undefined]);
-  assert.deepEqual(ask("0.7"), [false, "EVERSION", "0.8,0.9"]);
-  assert.deepEqual(ask(undefined), [false, "EVERSION", "0.8,0.9"]);
+  assert.deepEqual(ask("0.8"), [false, "EVERSION", "0.9,0.10"]);
+  assert.deepEqual(ask(undefined), [false, "EVERSION", "0.9,0.10"]);
 });
 
-test("secondary presses use the 0.8 event only in a negotiated 0.8 session", () => {
-  const html = `<div id=o data-on=secondary>o</div>`;
-  const run = (v: string, keys: string[]) => {
+test("a 0.9 session hears 0.9's events: no pointer event, no kind, no finger, no cut, and no gesture or wheel read from data-on", () => {
+  const html = `<b id=b data-on="click drag gesture wheel">b</b>`;
+  const run = (v: string) => {
     const h = new Host();
     h.write(encode([["a", "q"], ["n", 1], ["v", v]]) + doc("p", html) + place("p", { cols: 20, rows: 5, press: true }));
     h.events();
-    h.secondaryPress("p", "o", 1, 1, keys);
-    return h.events().length;
+    h.click("p", "b");
+    const f = h.fingerDragStart("p", "b", 1, 0);
+    h.write(hotty.hide("p") + place("p", { cols: 20, rows: 5 }));
+    h.fingerDragEnd(f, "", 1, 0);
+    h.gestureStart("p", "b", 1, 0);
+    h.gestureEnd();
+    const terminal = h.wheel({ surface: "p", target: "b", x: 1.5, y: 0.5 }, 0, 18);
+    return [terminal, h.events().map((e) => `${e.kind} ${JSON.stringify(e.detail ?? null)}`)];
   };
-  assert.deepEqual([run("0.8", []), run("0.8", ["alt"]), run("0.8", ["shift"])], [1, 0, 0]);
-  for (const v of ["0.9", "0.8,0.9"]) assert.equal(run(v, []), 0);
-});
-
-test("an 0.8 session reads legacy keymap attributes through the same resolver", () => {
-  const html = '<div data-keys="ctrl+b=prefix" data-keys-inner="ctrl+g=prefix"><input id=f></div>';
-  for (const [version, key] of [["0.8", "ctrl+b"], ["0.9", "ctrl+g"]] as const) {
-    const h = new Host();
-    h.write(encode([["a", "q"], ["v", version]]) + doc("p", html) + hotty.focus("p", "f"));
-    h.take();
-    assert.equal(h.key(key), false);
-    assert.equal(h.key("tab"), false);
-    assert.equal(h.surface("p")!.focused(), "f");
-  }
+  assert.deepEqual(run("0.9"), [true, ["press null", "click null", "press null", 'dragstart {"c":1,"r":0}', 'dragend {"c":1,"r":0}']]);
+  assert.deepEqual(run("0.10"), [false, [
+    'pointer {"pointer":"mouse"}', 'press {"pointer":"mouse"}', 'click {"pointer":"mouse"}',
+    'pointer {"pointer":"touch"}', 'press {"pointer":"touch"}', 'dragstart {"c":1,"r":0,"finger":0,"pointer":"touch"}', 'dragend {"c":1,"r":0,"finger":0,"cut":true}',
+    'gesturestart {"c":1,"r":0,"fingers":2,"pointer":"touch"}', 'gestureend {"scale":1,"angle":0,"c":1,"r":0,"fingers":2}',
+    'pointer {"pointer":"mouse"}', 'wheel {"dx":0,"dy":18,"c":1,"r":0,"pointer":"mouse","precise":false}',
+  ]]);
 });

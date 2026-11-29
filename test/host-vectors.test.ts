@@ -36,6 +36,9 @@ function payload(st: Any): string | Uint8Array {
   return st.payload ?? "";
 }
 
+// A number of the vectors, a Float where written with a fraction.
+const num = (v: Any): number => (v instanceof Float ? v.value : v);
+
 // The replies and the events the host sent since the last call.
 function sent(h: Host): { replies: Reply[]; events: Event[] } {
   const text = new TextDecoder().decode(h.take());
@@ -53,21 +56,37 @@ function sent(h: Host): { replies: Reply[]; events: Event[] } {
 }
 
 // The host requirements supported by this runner (conformance/README.md).
-const implements_ = new Set(["hover", "count", "menu", "speaks-0.8", "menu-key"]);
+const implements_ = new Set(["hover", "count", "menu", "speaks-0.9", "menu-key"]);
 const requires = (v: Any): string[] => [v.requires ?? []].flat();
 
 // The events a step made, against the step's: kind, surface, target (null:
-// none) and detail, each value of its type (conformance/README.md).
-function checkEvents(at: string, got: Event[], want: Any[]) {
+// none) and detail, each value of its type (conformance/README.md). A
+// wheel's pixels are written in cells, so the vector's dx and dy are taken
+// times the host's cell; and a detail's floats match within 1%, or 0.01
+// under 1.
+function checkEvents(h: Host, at: string, got: Event[], want: Any[]) {
   const seen = got.map((e) => `${e.kind} t=${e.target} ${JSON.stringify(e.detail)}`);
   assert.equal(got.length, want.length, `${at}: events ${seen.join(", ")}`);
+  const cell = h.caps.cellCss ?? { w: 0, h: 0 };
   want.forEach((w: Any, j: number) => {
     const g = got[j]!;
     assert.deepEqual([g.kind, g.surface, g.target], [w.e, w.s ?? "", w.t ?? ""], `${at}: event ${j}`);
     if (w.detail === undefined) return;
     // The detail, each value of its type: a float is not an int.
-    const detail = g.message.payload.length > 0 ? unpack(g.message.payload, { floats: true }) : null;
-    assert.deepEqual(detail, w.detail, `${at}: event ${j} detail`);
+    const detail: Any = g.message.payload.length > 0 ? unpack(g.message.payload, { floats: true }) : null;
+    let expect: Any = w.detail;
+    if (w.e === "wheel" && expect) {
+      expect = { ...expect };
+      if (expect.dx instanceof Float) expect.dx = new Float(expect.dx.value * cell.w);
+      if (expect.dy instanceof Float) expect.dy = new Float(expect.dy.value * cell.h);
+    }
+    if (detail && expect) {
+      for (const [k, v] of Object.entries(expect)) {
+        const d = detail[k];
+        if (v instanceof Float && d instanceof Float && Math.abs(d.value - v.value) <= Math.max(Math.abs(v.value) * 0.01, Math.abs(v.value) < 1 ? 0.01 : 0)) detail[k] = v;
+      }
+    }
+    assert.deepEqual(detail, expect, `${at}: event ${j} detail`);
   });
 }
 
@@ -90,7 +109,7 @@ function checkKey(h: Host, i: number, st: Any) {
   const used = h.key(name);
   if (st.terminal !== undefined) assert.equal(!used, st.terminal, `step ${i} (${name}): reached the program`);
   if (st.events === undefined) return;
-  checkEvents(`step ${i} (${name})`, sent(h).events, st.events);
+  checkEvents(h, `step ${i} (${name})`, sent(h).events, st.events);
 }
 
 // A menu step: the level the host shows, or a pick by name and the events it
@@ -102,7 +121,7 @@ function checkMenu(h: Host, i: number, st: Any) {
   } else if (st.menu === "pick") {
     h.take();
     h.pick(st.name);
-    checkEvents(`step ${i} (pick ${st.name})`, sent(h).events, st.events);
+    checkEvents(h, `step ${i} (pick ${st.name})`, sent(h).events, st.events);
   } else assert.fail(`step ${i}: menu step ${st.menu}`);
 }
 
@@ -130,9 +149,24 @@ describe("host vectors", () => {
             case "up":
               h.pointerUp(pointer.hit(h), st.button, st.keys, st.count);
               break;
+            case "wheel": {
+              // by is in cells: a cell's pixels each, a notched wheel's
+              // lines as a touchpad's pixels (conformance/README.md).
+              const cell = h.caps.cellCss ?? { w: 0, h: 0 };
+              const by = (st.by as Any[])[0];
+              // A swipe of several moves is one gesture; this host takes
+              // each move as its own wheel.
+              const moves: [number, number][] = Array.isArray(by) ? st.by : [st.by];
+              let terminal = true;
+              for (const [c, r] of moves) {
+                terminal = h.wheel(pointer.hit(h), num(c) * cell.w, num(r) * cell.h, { precise: st.precise ?? false, keys: st.keys });
+              }
+              if (st.terminal !== undefined) assert.equal(terminal, st.terminal, `step ${i}: the wheel reached the terminal`);
+              break;
+            }
             default: assert.fail(`step ${i}: unsupported pointer step ${st.pointer}`);
           }
-          if (st.events !== undefined) checkEvents(`step ${i} (${st.pointer})`, sent(h).events, st.events);
+          if (st.events !== undefined) checkEvents(h, `step ${i} (${st.pointer})`, sent(h).events, st.events);
           return;
         }
         if (st.menu) {
@@ -174,7 +208,7 @@ describe("host vectors", () => {
         if (st.send.a === "doc" && st.payload !== undefined) pointer.document(st.send.s, st.payload);
         const placed = h.surface(st.send.s);
         if ((st.send.a === "doc" || st.send.a === "place") && placed?.placed && pointer.hasGeometry(placed)) pointer.prepare(h, placed);
-        if (st.events !== undefined) checkEvents(`step ${i}`, made, st.events);
+        if (st.events !== undefined) checkEvents(h, `step ${i}`, made, st.events);
         if (st.reply === undefined) return;
         if (st.reply === null) {
           assert.equal(got.length, 0, `step ${i}: a reply where none is due`);

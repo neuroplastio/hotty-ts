@@ -17,5 +17,16 @@
  * @module
  */
 
-export { Host, HostError, defaultCaps, type HostErrorCode, type HostOptions, type PointerHit } from "./host.ts";
+export {
+  Host,
+  HostError,
+  defaultCaps,
+  type GestureMove,
+  type GestureOptions,
+  type HostErrorCode,
+  type HostOptions,
+  type PointerHit,
+  type TouchOptions,
+  type WheelOptions,
+} from "./host.ts";
 export { Surface, type Child, type Inspected } from "./dom.ts";
