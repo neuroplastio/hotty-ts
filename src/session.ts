@@ -31,6 +31,7 @@
  */
 
 import { del, detach, doc, hide, placeAt, type Window } from "./commands.ts";
+import { POINTER_MOUSE, pointerKind, type PointerKind } from "./constants.ts";
 import type { Link } from "./link.ts";
 import type { Caps, Event, Reply } from "./messages.ts";
 
@@ -241,6 +242,12 @@ export class Session {
    * program.
    */
   caps: Caps | undefined;
+  /**
+   * The kind of pointer the user is using, from the last pointer event
+   * (SPEC §9, SDK.md §4.8), kept beside the capabilities: POINTER_MOUSE
+   * until the first, and for a kind this SDK does not know.
+   */
+  pointer: PointerKind = POINTER_MOUSE;
   /** The most surfaces to keep; see SessionOptions.limit. */
   limit: number;
   /** The bytes of hotty commands flush has returned. */
@@ -300,6 +307,7 @@ export class Session {
       if (ev) {
         const ch = ev.kind === "caps" && this.mode === "native" ? ev.changed() : undefined;
         if (ch && this.caps) this.caps = this.caps.merge(ch); // kept current (SPEC §4)
+        if (ev.kind === "pointer") this.pointer = pointerKind(ev.pointer());
         this.#onMessage({ kind: "event", event: ev });
       }
     });

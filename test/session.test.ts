@@ -251,7 +251,7 @@ describe("Session", () => {
       const msgs: SessionMessage[] = [];
       const s = new Session({ link, onMessage: (m) => msgs.push(m), late });
       s.detect();
-      link.bytes(eversion + answer("ok", { v: "0.8", host: "later" }));
+      link.bytes(eversion + answer("ok", { v: "0.9", host: "later" }));
       await settle();
       if (!late) {
         assert.deepEqual(msgs, [{ kind: "ready", mode: "text" }], "without late: text, and the host's reply changes nothing");
@@ -601,7 +601,7 @@ describe("Session", () => {
       if (m.kind === "input") return `input ${bin(m.data)}`;
       return m.kind;
     });
-    assert.deepEqual(got, ["event focus go", "event click go", "ack delta 7", "error ENOTARGET", "input k"]);
+    assert.deepEqual(got, ["event pointer ", "event focus go", "event click go", "ack delta 7", "error ENOTARGET", "input k"]);
     assert.equal(h.surface("f")!.textOf("t"), "z");
   });
 
@@ -689,7 +689,7 @@ describe("Session on a link a framework feeds", () => {
     await settle();
     assert.deepEqual(
       msgs.splice(0).map((m) => (m.kind === "event" ? m.event.kind : m.kind)),
-      ["focus", "click"],
+      ["pointer", "focus", "click"],
     );
     assert.deepEqual(kept.slice(1), ["q"], "keys are the framework's");
     // A pong measures the round trip: the answer comes 7 ms later. Here the

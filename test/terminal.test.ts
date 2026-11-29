@@ -223,7 +223,7 @@ describe("Terminal", () => {
         if (i.kind === "data") got.push("data " + JSON.stringify(text(i.data)));
         else if (i.kind === "message") got.push("event " + i.message.event()?.kind + " " + i.message.event()?.target);
         else got.push(i.kind);
-        if (got.length === 4) break;
+        if (got.length === 5) break;
       }
     })();
     h.type("a");
@@ -231,7 +231,7 @@ describe("Terminal", () => {
     h.type("\x1b");
     await clock.advance(25); // the Escape key, once nothing follows it
     await done;
-    assert.deepEqual(got, ['data "a"', "event focus go", "event click go", 'data "\\u001b"']);
+    assert.deepEqual(got, ['data "a"', "event pointer ", "event focus go", "event click go", 'data "\\u001b"']);
     t.close();
   });
 

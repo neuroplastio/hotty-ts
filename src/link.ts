@@ -22,6 +22,7 @@
 
 import type { ReplyOptions } from "./commands.ts";
 import { detach, withdrawLate } from "./commands.ts";
+import { POINTER_MOUSE, pointerKind, type PointerKind } from "./constants.ts";
 import { Decoder } from "./decoder.ts";
 import { Detector } from "./detector.ts";
 import type { Caps, Message, Reply } from "./messages.ts";
@@ -172,6 +173,7 @@ export class Link {
   #resolveDone: ((native: boolean) => void) | undefined;
   #native = false;
   #caps: Caps | undefined;
+  #pointer: PointerKind = POINTER_MOUSE;
   #withdrawn = false; // a late query withdrawn
 
   constructor(options: LinkOptions) {
@@ -304,10 +306,12 @@ export class Link {
     this.#push({ kind: "message", message: m });
   }
 
-  // A caps event folds into the capabilities (SPEC §4); it still reaches the
+  // A caps event folds into the capabilities (SPEC §4), and a pointer event
+  // sets the kind kept beside them (SDK.md §4.8); each still reaches the
   // program, which may act on the change.
   #mergeCaps(m: Message) {
     const ev = m.event();
+    if (ev?.kind === "pointer") this.#pointer = pointerKind(ev.pointer());
     const changed = ev?.kind === "caps" ? ev.changed() : undefined;
     if (changed && this.#caps) this.#caps = this.#caps.merge(changed);
   }
@@ -510,6 +514,15 @@ export class Link {
   /** The host's capabilities, when native, kept current by the caps events it has sent since (SPEC §4, {@link Caps.merge}). */
   get caps(): Caps | undefined {
     return this.#caps;
+  }
+
+  /**
+   * The kind of pointer the user is using, from the last pointer event
+   * (SPEC §9, SDK.md §4.8): POINTER_MOUSE until the first, and for a kind
+   * this SDK does not know. A program in the cells draws its hints by it.
+   */
+  get pointer(): PointerKind {
+    return this.#pointer;
   }
 
   // --- requests and fences ---------------------------------------------------------

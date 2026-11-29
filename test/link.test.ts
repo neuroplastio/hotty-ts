@@ -53,7 +53,7 @@ describe("Link in a push environment", () => {
     await settle();
     assert.equal(decided, true);
     assert.equal(done, undefined);
-    assert.equal(link.caps?.v, "0.9");
+    assert.equal(link.caps?.v, "0.10");
     await clock.advance(300);
     assert.equal(done, true);
     assert.deepEqual(passed, ["\x1b[?62;22c"], "the environment kept the DA1 it ate");
@@ -92,7 +92,8 @@ describe("Link in a push environment", () => {
     const sc = new Scanner();
     for (const s of sc.feed(h.take())) if (s.kind === "osc") link.osc(s.data);
     const kinds = got.map((i) => (i.kind === "message" ? i.message.event()?.kind : "data"));
-    assert.deepEqual(kinds, ["zoom", "focus", "click"]);
+    assert.deepEqual(kinds, ["zoom", "pointer", "focus", "click"]);
+    assert.equal(link.pointer, "mouse", "the kind kept beside the capabilities");
   });
 
   test("requests and fences complete through pushed replies", async () => {
@@ -205,7 +206,7 @@ describe("Link on a byte stream", () => {
     link.bytes(answer("ok", pack({ v: "0.1" })));
     await settle();
     assert.equal(got.length, 0, "a late error, or another version, is detection's and changes nothing");
-    link.bytes(answer("ok", pack({ v: "0.8", host: "later" })));
+    link.bytes(answer("ok", pack({ v: "0.9", host: "later" })));
     await settle();
     assert.deepEqual(got.map((i) => (i.kind === "host" ? i.caps?.host : i.kind)), ["later"]);
     assert.equal(link.native, true);
