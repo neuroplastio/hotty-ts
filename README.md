@@ -253,6 +253,29 @@ A whiteboard is `data-on="drag gesture wheel aux"` with `touch-action:
 none`. A 0.9 host sends none of this: offer keys or controls to zoom and
 pan there, and take an event with no kind as the mouse's.
 
+A map that pans and zooms, with `<div id=map data-on="drag gesture wheel"
+style="touch-action: none">`:
+
+```ts
+import { MOD_CTRL } from "@neuroplastio/hotty";
+
+// in onMessage, for m.kind === "event":
+const ev = m.event;
+if (ev.kind === "wheel") {
+  const w = ev.wheel()!;
+  if (!w.precise || ev.mods() & MOD_CTRL) zoomAt(w.c, w.r, Math.pow(1.0015, -w.dy)); // notches, or a browser's pinch
+  else panBy(w.dx * sensitivity, w.dy * sensitivity); // a touchpad's two fingers
+} else if (ev.kind === "gesturestart") {
+  start = view; // each gesture carries the whole transform since its start
+} else if (ev.kind === "gesture" || ev.kind === "gestureend") {
+  const g = ev.gesture()!;
+  view = scaledAbout(start, g.scale, g.c, g.r);
+}
+```
+
+The sensitivity is the app's own: a touchpad's two fingers feel slow at
+1:1, so 2 is a good start.
+
 Relays use the wire readers and builders to route commands and events.
 SDK.md §4.5 covers relay behavior, including suppressing a wheel along
 a relayed document's scroll axis where the downstream terminal would
