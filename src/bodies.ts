@@ -23,24 +23,30 @@ export const CAPS: Type = {
 };
 
 const AREA: Type = { c: "int", r: "int", w: "int", h: "int" };
-const DRAG: Type = { c: "int", r: "int", mods: "int", x: "int", y: "int", tx: "int", ty: "int" };
+const DRAG: Type = { c: "int", r: "int", mods: "int", x: "int", y: "int", tx: "int", ty: "int", finger: "int" };
+const GESTURE: Type = { c: "int", r: "int", x: "int", y: "int", fingers: "int", scale: "float", angle: "float" };
 
 /** Each kind's detail; a kind not here carries none a program reads. */
 export const DETAIL: ReadonlyMap<string, Type> = new Map([
-  ["click", { value: "str", href: "str", url: "str", area: AREA, mods: "int", count: "int" }],
-  ["press", { area: AREA, mods: "int", button: "int", c: "int", r: "int" }],
-  ["contextmenu", { area: AREA, mods: "int", c: "int", r: "int" }],
+  ["click", { value: "str", href: "str", url: "str", area: AREA, mods: "int", count: "int", pointer: "str" }],
+  ["press", { area: AREA, mods: "int", button: "int", c: "int", r: "int", pointer: "str" }],
+  ["contextmenu", { area: AREA, mods: "int", c: "int", r: "int", pointer: "str" }],
   ["auxclick", { value: "str", href: "str", url: "str", area: AREA, mods: "int", button: "int", c: "int", r: "int" }],
   ["change", { checked: "bool", value: "str", rev: "int" }],
   ["input", { value: "str", rev: "int", sel: ["int"] }],
   ["caret", { sel: ["int"], rev: "int" }],
   ["submit", { fields: [["str"]] }],
   ["fit", { r: "int" }],
-  ["dragstart", { ...DRAG, button: "int" }],
+  ["dragstart", { ...DRAG, button: "int", pointer: "str" }],
   ["drag", DRAG],
-  ["dragend", DRAG],
+  ["dragend", { ...DRAG, cut: "bool" }],
+  ["gesturestart", { ...GESTURE, mods: "int", pointer: "str" }],
+  ["gesture", GESTURE],
+  ["gestureend", GESTURE],
+  ["wheel", { dx: "float", dy: "float", c: "int", r: "int", x: "int", y: "int", mods: "int", pointer: "str", precise: "bool" }],
   ["hover", { c: "int", r: "int", out: "bool" }],
   ["view", { in: { "*": AREA }, end: "bool" }],
   ["command", { name: "str", key: "str", text: "str" }],
   ["caps", CAPS],
+  ["pointer", { pointer: "str" }],
 ]);

@@ -197,6 +197,41 @@ export interface Drag {
   ty?: number;
 }
 
+/**
+ * Where a gesture's centre is, and its transform since the start (SPEC
+ * §9.8): a gesturestart's, a gesture's or a gestureend's. Each gesture
+ * carries the whole transform since the gesturestart, never a step.
+ */
+export interface Gesture {
+  /** The surface's cell under the fingers' centre, counted as a drag's are (SPEC §9.1). */
+  c: number;
+  r: number;
+  /** The centre's step in an element with data-steps; absent along an axis it does not count. */
+  x?: number;
+  y?: number;
+  /** The fingers' spread over their spread at the start: 2 for twice as far apart; 1 when the detail has none, as at the start. */
+  scale: number;
+  /** How far the fingers have turned since the start, in degrees, clockwise, counted on past a turn; 0 when the detail has none. */
+  angle: number;
+  /** How many fingers are down; a gestureend's counts the one that lifted. 0 when the detail has none. */
+  fingers: number;
+}
+
+/** A wheel over an element with `wheel` in its data-on (SPEC §9.9). */
+export interface Wheel {
+  /** The CSS pixels the wheel would have scrolled, positive to the right and down, summed over a frame; 0 when absent. */
+  dx: number;
+  dy: number;
+  /** The pointer's cell, counted as a drag's are (SPEC §9.1). */
+  c: number;
+  r: number;
+  /** The pointer's step in an element with data-steps; absent along an axis it does not count. */
+  x?: number;
+  y?: number;
+  /** Whether the device scrolls by pixels (a touchpad, a free wheel), not by notches; false when absent. */
+  precise: boolean;
+}
+
 /** Where a hover event says the pointer is (SPEC §9.4). */
 export interface Hover {
   /** The surface's cell under the pointer when the element changed; absent when out. */
@@ -251,6 +286,10 @@ export interface Link {
   /** The href resolved against the document's base URL; absent when it resolves to nothing outside the document. */
   url?: string;
 }
+
+// The kinds whose detail carries mods, and those that carry pointer (SPEC §9).
+const MODS = new Set<string>(["click", "press", "contextmenu", "auxclick", "dragstart", "drag", "dragend", "gesturestart", "wheel"]);
+const POINTERS = new Set<string>(["click", "press", "contextmenu", "dragstart", "gesturestart", "wheel", "pointer"]);
 
 /**
  * What the user did in a surface (SPEC §9). Its detail is read by its kind
@@ -331,14 +370,69 @@ export class Event {
 
   /** The modifier keys held, as MOD_SHIFT, MOD_ALT, MOD_CTRL and MOD_SUPER bits. */
   mods(): number {
-    const k = this.kind;
-    if (k !== "click" && k !== "press" && k !== "contextmenu" && k !== "auxclick" && k !== "dragstart" && k !== "drag" && k !== "dragend") return 0;
+    if (!MODS.has(this.kind)) return 0;
     return (this.#d?.mods as number | undefined) ?? 0;
   }
 
   /**
-   * The DOM button number on an auxclick, a dragstart or an 0.8 secondary
-   * press (SPEC §9). A dragstart without a button uses BUTTON_PRIMARY.
+   * The kind of pointer that made the event (SPEC §9), as it came:
+   * POINTER_MOUSE, POINTER_PEN, POINTER_TOUCH or a later kind, which a
+   * program takes as the mouse ({@link pointerKind}). Empty where the
+   * detail has none: from the keyboard, on the events that follow a
+   * dragstart or a gesturestart, and in a 0.9 session. On a click, a press,
+   * a contextmenu, a dragstart, a gesturestart, a wheel and the terminal's
+   * pointer event.
+   */
+  pointer(): string {
+    if (!POINTERS.has(this.kind)) return "";
+    return (this.#d?.pointer as string | undefined) ?? "";
+  }
+
+  /**
+   * A touch's drag's finger (SPEC §9.1): the lowest number no finger down
+   * held when it touched, so 0 for the first. Undefined for a mouse's or a
+   * pen's drag. A program pairs a drag's events by surface and finger.
+   */
+  finger(): number | undefined {
+    const k = this.kind;
+    return k === "dragstart" || k === "drag" || k === "dragend" ? (this.#d?.finger as number | undefined) : undefined;
+  }
+
+  /**
+   * Whether something other than the release or the lift ended the drag, a
+   * gesture, a hide or a new document among them (SPEC §9.1): a dragend's.
+   */
+  cut(): boolean {
+    return this.kind === "dragend" && this.#d?.cut === true;
+  }
+
+  /** A gesturestart's, gesture's or gestureend's centre and transform (SPEC §9.8); undefined when the detail has no c or r. */
+  gesture(): Gesture | undefined {
+    const k = this.kind;
+    if (k !== "gesturestart" && k !== "gesture" && k !== "gestureend") return undefined;
+    const d = (this.#d ?? {}) as Partial<Gesture>;
+    if (d.c === undefined || d.r === undefined) return undefined;
+    const g: Gesture = { c: d.c, r: d.r, scale: d.scale ?? 1, angle: d.angle ?? 0, fingers: d.fingers ?? 0 };
+    if (d.x !== undefined) g.x = d.x;
+    if (d.y !== undefined) g.y = d.y;
+    return g;
+  }
+
+  /** A wheel's pixels and place (SPEC §9.9); undefined when the detail has no c or r. */
+  wheel(): Wheel | undefined {
+    if (this.kind !== "wheel") return undefined;
+    const d = (this.#d ?? {}) as Partial<Wheel>;
+    if (d.c === undefined || d.r === undefined) return undefined;
+    const w: Wheel = { dx: d.dx ?? 0, dy: d.dy ?? 0, c: d.c, r: d.r, precise: d.precise === true };
+    if (d.x !== undefined) w.x = d.x;
+    if (d.y !== undefined) w.y = d.y;
+    return w;
+  }
+
+  /**
+   * The DOM button number on an auxclick or a dragstart (SPEC §9), and on
+   * a press where present, as an 0.8 host sent it for its secondary press.
+   * A dragstart without a button uses BUTTON_PRIMARY.
    */
   button(): number | undefined {
     const k = this.kind;
@@ -346,7 +440,7 @@ export class Event {
     return k === "auxclick" || k === "press" ? (this.#d?.button as number | undefined) : undefined;
   }
 
-  /** The pointer's column on a contextmenu, auxclick or 0.8 secondary press. */
+  /** The pointer's column on a contextmenu, at an auxclick's release, and on a press where present. */
   c(): number | undefined {
     const k = this.kind;
     return k === "contextmenu" || k === "auxclick" || k === "press" ? (this.#d?.c as number | undefined) : undefined;
@@ -490,7 +584,7 @@ const isEmpty = (v: unknown): boolean => {
  * the SDK does not know is in raw.
  */
 export class Caps {
-  /** The protocol version the host answers in (SPEC §4): "0.8" or "0.9", for a host this SDK uses (VERSIONS). */
+  /** The protocol version the host answers in (SPEC §4): "0.9" or "0.10", for a host this SDK uses (VERSIONS). */
   readonly v: string | undefined;
   /** A cell's size in CSS pixels (SPEC §5.3); undefined when the host did not say. */
   readonly cellCss: { w: number; h: number } | undefined;

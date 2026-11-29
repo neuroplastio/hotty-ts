@@ -134,7 +134,7 @@ export interface QueryOptions {
 /**
  * Asks whether the terminal is a hotty host that speaks a version this SDK
  * does ({@link VERSIONS}), fenced by Primary Device Attributes (SPEC §4):
- * `a=q:n=<n>:v=0.8,0.9`, lowest first. A host
+ * `a=q:n=<n>:v=0.9,0.10`, lowest first. A host
  * replies to the query, numbered n, before the DA1 answer every terminal
  * sends: its capabilities, or EVERSION when it speaks no version the query
  * lists.

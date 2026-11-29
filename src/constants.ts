@@ -9,17 +9,19 @@ export const MAX_SIZE = 1000;
 /** The longest a surface name is (SPEC §3.5). */
 export const MAX_NAME = 64;
 /**
- * The newest protocol version this SDK speaks (SPEC §4): hotty 0.9. It speaks
- * 0.8 too ({@link VERSIONS}).
+ * The newest protocol version this SDK speaks (SPEC §4): hotty 0.10. It speaks
+ * 0.9 too ({@link VERSIONS}).
  */
-export const VERSION = "0.9";
+export const VERSION = "0.10";
 /**
  * Every protocol version this SDK speaks, lowest first (SPEC §4, §15). Its
- * query lists them (`v=0.8,0.9`), and a host's capabilities must
+ * query lists them (`v=0.9,0.10`), and a host's capabilities must
  * name one of them for the SDK to use the host: `caps.v` is the version the
- * session is in. An 0.8 host still uses its keymap and button attributes (SDK.md §3.8).
+ * session is in. A 0.9 host sends no kind of pointer, no finger, no
+ * gesture and no wheel (SDK.md §3.8). Versions compare as numbers: 0.10 is
+ * after 0.9.
  */
-export const VERSIONS: readonly string[] = ["0.8", "0.9"];
+export const VERSIONS: readonly string[] = ["0.9", "0.10"];
 
 /**
  * The version a host that speaks `spoken` answers a query listing `listed`
@@ -61,6 +63,36 @@ export const BUTTON_FORWARD = 4;
 export const EVENT_CONTEXT_MENU = "contextmenu";
 /** The event kind for another button released where it was pressed (SPEC §9). */
 export const EVENT_AUX_CLICK = "auxclick";
+/** The event kind for the start of a gesture of two fingers or a touchpad's pinch (SPEC §9.8). */
+export const EVENT_GESTURE_START = "gesturestart";
+/** The event kind for a gesture's transform changing (SPEC §9.8). */
+export const EVENT_GESTURE = "gesture";
+/** The event kind for the end of a gesture (SPEC §9.8). */
+export const EVENT_GESTURE_END = "gestureend";
+/** The event kind for the wheel over an element that takes it (SPEC §9.9). */
+export const EVENT_WHEEL = "wheel";
+/** The terminal's event for another kind of pointer than the program last heard of (SPEC §9). */
+export const EVENT_POINTER = "pointer";
+
+/**
+ * The kinds of pointer, as Pointer Events name `pointerType` (SPEC §9): an
+ * event's {@link Event.pointer}. A touchpad is the mouse. A program takes
+ * a kind it does not know as POINTER_MOUSE ({@link pointerKind}).
+ */
+export const POINTER_MOUSE = "mouse";
+export const POINTER_PEN = "pen";
+export const POINTER_TOUCH = "touch";
+/** One of the kinds of pointer this SDK names. */
+export type PointerKind = typeof POINTER_MOUSE | typeof POINTER_PEN | typeof POINTER_TOUCH;
+
+/**
+ * A kind of pointer as a program takes it (SPEC §9): POINTER_PEN or
+ * POINTER_TOUCH as they are, and any other, a later kind or none, as
+ * POINTER_MOUSE.
+ */
+export function pointerKind(kind: string | undefined): PointerKind {
+  return kind === POINTER_PEN || kind === POINTER_TOUCH ? kind : POINTER_MOUSE;
+}
 
 /**
  * The event kinds a host sends (SPEC §9). A program ignores kinds it does
@@ -84,8 +116,13 @@ export const EVENT_KINDS = [
   "dragstart",
   "drag",
   "dragend",
+  EVENT_GESTURE_START,
+  EVENT_GESTURE,
+  EVENT_GESTURE_END,
+  EVENT_WHEEL,
   "command",
   "caps",
+  EVENT_POINTER,
 ] as const;
 /** One of {@link EVENT_KINDS}. */
 export type EventKind = (typeof EVENT_KINDS)[number];

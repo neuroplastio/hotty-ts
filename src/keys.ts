@@ -898,11 +898,10 @@ function takes(reader: Reader, k: string, a: Action, own: boolean): boolean {
  * `prefix`, and `copy` from `own` only. No reader takes an `inner`
  * binding to `program` or `prefix` of a key it uses, and each takes
  * `default` from `own` only, which gives the key back to the default
- * keymap, or types it. In an 0.8 session a host passes each `data-keys`
- * as both its element's own and its inner (HOST.md §5.1).
+ * keymap, or types it.
  *
- * A reader outside {@link READERS} throws, so that an 0.8 call such as
- * `resolve(platform, false, …)` fails loudly.
+ * A reader outside {@link READERS} throws, so that a call written for
+ * hotty 0.8, such as `resolve(platform, false, …)`, fails loudly.
  */
 export function resolve(platform: Platform, reader: Reader, own = "", ...inner: string[]): Keymap {
   if (!isReader(reader)) throw new TypeError(`resolve: no reader ${JSON.stringify(reader)}`);

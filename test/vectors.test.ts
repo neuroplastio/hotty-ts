@@ -236,6 +236,8 @@ function eventView(e: hotty.Event) {
   const drag = e.drag();
   const view = e.view();
   const cmd = e.command();
+  const g = e.gesture();
+  const w = e.wheel();
   return {
     surface: e.surface || null,
     kind: e.kind,
@@ -255,6 +257,11 @@ function eventView(e: hotty.Event) {
     c: nul(e.c()),
     r: nul(e.r()),
     count: nul(e.count()),
+    pointer: e.pointer(),
+    finger: nul(e.finger()),
+    cut: e.cut(),
+    gesture: g ? { ...g, x: nul(g.x), y: nul(g.y) } : null,
+    wheel: w ? { ...w, x: nul(w.x), y: nul(w.y) } : null,
     view: view ? { areas: view.areas, at_end: view.atEnd } : null,
     command: cmd ? { name: cmd.name, key: cmd.key, text: cmd.text ?? "", has_text: cmd.text !== undefined } : null,
   };
