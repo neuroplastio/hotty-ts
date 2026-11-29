@@ -7,19 +7,19 @@ user does in them. It follows the hotty repository's SDK.md: the same two
 layers, names and defaults as the other SDKs, and every SDK section of the
 conformance vectors.
 
-It speaks hotty 0.9 and 0.8 (SPEC §15): a host's replies and events carry
+It speaks hotty 0.10 and 0.9 (SPEC §15): a host's replies and events carry
 msgpack bodies (SPEC §3.3), its query lists the versions it speaks
-(`a=q:n=1:v=0.8,0.9`, SPEC §4), and keys are named as myelin key names 0.1 names them (SPEC
+(`a=q:n=1:v=0.9,0.10`, SPEC §4), and keys are named as myelin key names 0.1 names them (SPEC
 §10.4): `ctrl+a`, `arrow_left`, `shift+g`, and `mod+s` in a binding. A
-terminal that speaks neither, a 0.7 one included, is no host to it,
-and the program draws in cells. Moving a program from 0.8 is CHANGES.md's
-"Upgrading from 0.8" in the hotty repository, and SDK.md's Appendix H.
+terminal that speaks neither, an 0.8 one included, is no host to it,
+and the program draws in cells. Moving a program from 0.9 is CHANGES.md's
+"Upgrading from 0.9" in the hotty repository, and SDK.md's Appendix I.
 
 ```
 npm install @neuroplastio/hotty
 ```
 
-The 0.9.x package line speaks hotty 0.9 and 0.8. This repository owns the patch number.
+The 0.10.x package line speaks hotty 0.10 and 0.9. This repository owns the patch number.
 
 ```ts
 import { NoTerminalError, Terminal } from "@neuroplastio/hotty/terminal";
@@ -178,8 +178,7 @@ done 300 ms later. A byte stream goes to `link.bytes(chunk)`.
 ## Text fields in cells
 
 A program that draws its fields in cells can give them the same keymap
-as its surfaces. Put `TERMINAL_KEYS` in a wrapper's `data-keys-inner`.
-For an 0.8 host, also write the wrapper's `data-keys`. Use the
+as its surfaces. Put `TERMINAL_KEYS` in a wrapper's `data-keys-inner`. Use the
 `input` or `multiline` reader to resolve the same bindings in cells.
 
 ```ts
@@ -212,9 +211,7 @@ default behavior. `parseKeymap` reads either attribute, and a resolved
 
 ## Context menus and other buttons
 
-Use `data-on="contextmenu"` for a context menu. Add `secondary` if the
-document also runs on 0.8 hosts, and open the same menu on a `press` whose
-`button()` is `BUTTON_SECONDARY`. Anchor the menu at `c()` and `r()` in
+Use `data-on="contextmenu"` for a context menu. Anchor the menu at `c()` and `r()` in
 surface cells, or at the element's `area()` when the event comes from
 the menu key. A host may deliver `context_menu` or `shift+f10` as a key.
 Use the focused element for those keys. Send the menu document ahead of
@@ -226,6 +223,35 @@ Use `aux` for other mouse buttons and `rightbutton` to take the physical
 secondary button. Both report `auxclick` on release over the opted-in
 element. With `drag` they can also report a drag. Its `dragstart` carries
 the button for the duration of that drag.
+
+## Fingers, gestures and the wheel
+
+Style for touch with CSS: `@media (pointer: coarse)` and `@media (hover:
+none)` follow the device that draws the surface, and the program hears
+nothing of them (SDK.md §4.8). What the program hears follows the input:
+
+- **The kind of pointer.** `pointer()` on a click, press, contextmenu,
+  dragstart, gesturestart and wheel is `POINTER_MOUSE`, `POINTER_PEN`,
+  `POINTER_TOUCH` or a later kind as it came, and `""` from the keyboard;
+  `pointerKind(k)` takes a kind as a program does, an unknown one as the
+  mouse. A `pointer` event (`EVENT_POINTER`) says the user changed kinds,
+  and `Session.pointer` and `Link.pointer` keep the last, `POINTER_MOUSE`
+  until the first, for a program that draws its hints in cells.
+- **A drag per finger.** Key a drag by `surface` and `finger()`, undefined
+  for a mouse's or a pen's. A `dragend` with `cut()` was cut short: a
+  whiteboard drops the stroke.
+- **Gestures.** `data-on="gesture"` makes two fingers, or a touchpad's
+  pinch, a `gesturestart`, `gesture` and `gestureend` (`EVENT_GESTURE_START`,
+  …), whose `gesture()` is `{ c, r, x?, y?, scale, angle, fingers }`, the
+  whole transform since the start.
+- **The wheel.** `data-on="wheel"` takes the wheel over the element:
+  `wheel()` is `{ dx, dy, c, r, x?, y?, precise }`, CSS pixels summed over a
+  frame. Zoom on one that is not `precise` or holds `MOD_CTRL`, and pan on
+  a `precise` one.
+
+A whiteboard is `data-on="drag gesture wheel aux"` with `touch-action:
+none`. A 0.9 host sends none of this: offer keys or controls to zoom and
+pan there, and take an event with no kind as the mouse's.
 
 Relays use the wire readers and builders to route commands and events.
 SDK.md §4.5 covers relay behavior, including suppressing a wheel along
@@ -267,15 +293,17 @@ keepCursor })`.
   `fields()`, a `Caps` field the host left out. A submit's `fields()` are
   pairs, `[name, value][]`; `mods()` is the modifier bits (`MOD_SHIFT`, …).
   An `auxclick` carries the DOM number in `button()` when present, and
-  a `dragstart` uses `BUTTON_PRIMARY` when the detail omits it. Both 0.8
-  secondary presses and 0.9 `contextmenu` events expose the pointer's
-  cell through `c()` and `r()` when present.
-- **Versions.** `VERSION` is `"0.9"` and `VERSIONS` is `["0.8", "0.9"]`.
+  a `dragstart` uses `BUTTON_PRIMARY` when the detail omits it. A
+  `contextmenu` exposes the pointer's cell through `c()` and `r()` when
+  present. `finger()` is undefined where absent, `0` being the first
+  finger; `cut()` is false where absent, and `pointer()` `""`.
+- **Versions.** `VERSION` is `"0.10"` and `VERSIONS` is `["0.9", "0.10"]`.
   The query advertises both, lowest first. Detection accepts either.
-  Read `caps.v` to choose the attributes for the session.
-  `answerVersion(listed)` returns the highest shared version, or
-  `undefined` for `EVERSION`. The test host negotiates both versions
-  and uses their button and keymap attributes (HOST.md §5).
+  Read `caps.v` to tell the sessions apart: a 0.9 one hears no kind, no
+  finger, no gesture and no wheel. `answerVersion(listed)` returns the
+  highest shared version, compared as numbers (0.10 after 0.9), or
+  `undefined` for `EVERSION`. The test host negotiates both versions and
+  sends each session its version's events (HOST.md §5).
 - **Errors** are exceptions: `HottyError` (from `reply.err()`), and
   `NoAnswerError` when a request or a fence gets no answer in time, which
   carries the replies read so far. `NoTerminalError` when the process has no
@@ -318,7 +346,7 @@ keepCursor })`.
 ## Conformance
 
 The vectors are the hotty repository's `conformance/vectors.json`, of
-version 0.9, copied to `test/testdata`, and checked against a checkout of
+version 0.10, copied to `test/testdata`, and checked against a checkout of
 hotty when one is at hand (`HOTTY_DIR`, by default `../../hotty/main`).
 
 - **SDK sections.** `wire`, `build`, `encode`, `decode`, `scan`, `detect`,
@@ -326,13 +354,18 @@ hotty when one is at hand (`HOTTY_DIR`, by default `../../hotty/main`).
   declares every `requires`. Characters are grapheme clusters, from
   `Intl.Segmenter`, which Node and Bun both have (`graphemes`).
 - **Host section.** The runner checks all host vectors whose `requires`
-  it supports, including `speaks-0.8`. Geometry fixtures supply pointer
+  it supports, including `speaks-0.9`, and its wheel steps; the touch and
+  pinch vectors need a layout, and are skipped. Geometry fixtures supply pointer
   hits and measurements for placements that fit their contents.
   Use `Host.pointerDown`, `pointerMove` and `pointerUp` to test a held
   gesture. Supply the hit target and coordinates in surface cells.
   `Host.contextMenu` and `Host.auxClick` play single gestures, and
   `Host.setLinkArea` supplies geometry for a link without an id.
-  A negotiated 0.8 session reports the secondary gesture as `press`.
+  `Host.usePointer(kind)` gives the kind of the presses that follow,
+  `fingerDragStart`, `fingerDragMove` and `fingerDragEnd` drag with several
+  fingers, each with its finger, `gestureStart`, `gestureMove` and
+  `gestureEnd` play a gesture of fingers or a touchpad, and `wheel` turns
+  the wheel by CSS pixels.
   The host keeps each control's `rev` and text selection, takes `a=field`
   and sends `caret`. Focus fixup keeps the keyboard on the surface and
   commits an edited field still in the document if its value changed.
