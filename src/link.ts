@@ -20,9 +20,10 @@
  * @module
  */
 
+import { Acks } from "./acks.ts";
 import type { ReplyOptions } from "./commands.ts";
 import { detach, withdrawLate } from "./commands.ts";
-import { POINTER_MOUSE, pointerKind, type PointerKind } from "./constants.ts";
+import { POINTER_MOUSE, pointerKind, type PointerKind, VERSION } from "./constants.ts";
 import { Decoder } from "./decoder.ts";
 import { Detector } from "./detector.ts";
 import type { Caps, Message, Reply } from "./messages.ts";
@@ -148,6 +149,13 @@ export class Link {
   readonly name: string;
   /** The time and timers the link waits with. */
   readonly clock: Clock;
+  /**
+   * The counts the program answers its paced surfaces with (SPEC §9.10,
+   * SDK.md §4.9): each event is counted as the link hands it to the
+   * program, and what {@link send} writes is stamped with them. An adapter
+   * that writes for itself, as a Session's does, stamps through it too.
+   */
+  readonly acks = new Acks();
   readonly #known: Known | undefined;
   readonly #late: boolean;
   readonly #dec = new Decoder();
@@ -202,10 +210,28 @@ export class Link {
 
   // --- output -----------------------------------------------------------------
 
-  /** Writes commands to the terminal, in one write, so that nothing the program prints lands between them. */
+  /**
+   * Writes commands to the terminal, in one write, so that nothing the
+   * program prints lands between them. Each command carries the count of
+   * the events the program has read ({@link acks}), so that it answers a
+   * paced surface, or the terminal's stream (SPEC §9.10).
+   */
   send(...commands: string[]): void {
     const s = commands.join("");
-    if (s !== "" && !this.#closed) this.#write(s);
+    if (s !== "" && !this.#closed) this.#write(this.acks.stamp(s));
+  }
+
+  /**
+   * Answers what the program has read and not answered (SPEC §9.10): a
+   * Ready for each surface placed with pace whose events the link handed
+   * over since the last command to it, and for the terminal's stream after
+   * an edit with pace. A program that sends nothing after what it read
+   * calls it, or the host holds what it paces. It sends nothing when
+   * nothing is owed, and in a 0.10 session.
+   */
+  ready(): void {
+    const r = this.acks.ready();
+    if (r !== "" && !this.#closed) this.#write(r);
   }
 
   // --- input ------------------------------------------------------------------
@@ -330,8 +356,15 @@ export class Link {
     this.#deliver();
   }
 
+  // Hands the queue to the listener. An event is counted as read as it is
+  // handed over, before the program's handler runs (SDK.md §4.9).
   #deliver() {
-    while (this.#listener && this.#queue.length > 0) this.#listener(this.#queue.shift()!);
+    while (this.#listener && this.#queue.length > 0) {
+      const input = this.#queue.shift()!;
+      const ev = input.kind === "message" ? input.message.event() : undefined;
+      if (ev) this.acks.read(ev);
+      this.#listener(input);
+    }
   }
 
   /**
@@ -442,6 +475,7 @@ export class Link {
   #lateAnswer(caps: Caps | undefined) {
     this.#native = true;
     this.#caps = caps;
+    this.#answered();
     this.#decided = this.#done = Promise.resolve(true);
     this.#push({ kind: "host", caps });
   }
@@ -465,6 +499,7 @@ export class Link {
     if (this.#known) {
       this.#native = this.#known.native;
       this.#caps = this.#known.caps;
+      this.#answered();
       this.#resolveDecided!(this.#native);
       this.#resolveDone!(this.#native);
       return;
@@ -484,6 +519,7 @@ export class Link {
     if (d.decided && this.#resolveDecided) {
       this.#native = d.state === "native";
       this.#caps = d.caps;
+      this.#answered();
       this.#resolveDecided(this.#native);
       this.#resolveDecided = undefined;
     }
@@ -504,6 +540,13 @@ export class Link {
         Math.max(0, at - this.clock.now()),
       );
     }
+  }
+
+  // An answer to the query starts the terminal stream's count (SPEC §9.10),
+  // in the session's version.
+  #answered() {
+    this.acks.version = this.#caps?.v ?? VERSION;
+    this.acks.resetStream();
   }
 
   /** What detection found: true for a hotty host. False until it is decided. */

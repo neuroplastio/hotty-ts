@@ -23,6 +23,12 @@
  *   ok of a numbered command), relayout (with lost when the host lost
  *   documents, so that the program sends their resources again), and pong.
  *   Other input comes back as it was.
+ * - **Answers.** Every event it hands the program is counted, and every
+ *   command it returns carries the count (SPEC §9.10, SDK.md §4.9). A
+ *   surface the program wants with pace that is sent nothing after the
+ *   program read its events gets a Ready with the next flush, or on its
+ *   own if no flush comes within {@link READY_WAIT}: a program needs no
+ *   code of its own to answer.
  *
  * In a terminal that is not a host the mode is text, and the Session sends
  * nothing: the program draws everything in cells.
@@ -89,6 +95,17 @@ export interface Want {
   press?: boolean;
   fit?: boolean;
   hover?: boolean;
+  /**
+   * Paces the surface's frequent events by the program's answers (SPEC
+   * §9.10): while the program has not read the last of them, the host
+   * holds the next drags, moves, wheels, gestures, hovers, carets, views,
+   * fits and inputs, and merges them, so the program never reads a
+   * backlog. The Session answers for the program. A drag merged so says
+   * where the pointer is now, and one of an element with path in its
+   * data-on keeps every point (Drag.points, SPEC §9.1). Like press, it
+   * belongs to the surface. A 0.10 host ignores it.
+   */
+  pace?: boolean;
   /**
    * The axes the host scrolls the document along itself (SPEC §5.3): a
    * bitmask of SCROLL_VERTICAL and SCROLL_HORIZONTAL; 0, the default, does
@@ -162,6 +179,12 @@ export const DEFAULT_LIMIT = 48;
 /** How long a ping waits for a frame to go with before it goes on its own. */
 export const PING_WAIT = 100;
 
+/**
+ * How long, after the events of a read, a Ready owed to a paced surface
+ * waits for a flush to go with before it goes on its own (SPEC §9.10).
+ */
+export const READY_WAIT = 50;
+
 // Numbers a loss's marks (the Session's marking) above any number a program
 // picks for its own commands, and well under 2^53.
 const MARK_BASE = 2 ** 40;
@@ -191,11 +214,12 @@ export interface SessionOptions {
   late?: boolean;
 }
 
-// A surface's p, f and v as the host has them (SPEC §5.2).
+// A surface's p, f, v and pace as the host has them (SPEC §5.2).
 interface Flags {
   press: boolean;
   fit: boolean;
   hover: boolean;
+  pace: boolean;
 }
 
 // The flag that takes a surface's p, f or v from was to now: undefined,
@@ -212,6 +236,7 @@ interface Placed {
   press: boolean;
   fit: boolean;
   hover: boolean;
+  pace: boolean;
 }
 
 const samePlaced = (a: Placed, b: Placed) =>
@@ -228,7 +253,8 @@ const samePlaced = (a: Placed, b: Placed) =>
   a.z === b.z &&
   a.press === b.press &&
   a.fit === b.fit &&
-  a.hover === b.hover;
+  a.hover === b.hover &&
+  a.pace === b.pace;
 
 /** A full-screen program's side of hotty (SDK.md §4.3). */
 export class Session {
@@ -283,6 +309,7 @@ export class Session {
   #watch = new Watcher();
   #relayoutDue = false;
   #reset = false; // a full reset went out: the host has no documents
+  #readyTimer: unknown; // a Ready owed waits for a flush
 
   constructor(options: SessionOptions) {
     this.link = options.link;
@@ -309,6 +336,7 @@ export class Session {
         if (ch && this.caps) this.caps = this.caps.merge(ch); // kept current (SPEC §4)
         if (ev.kind === "pointer") this.pointer = pointerKind(ev.pointer());
         this.#onMessage({ kind: "event", event: ev });
+        this.#owe();
       }
     });
   }
@@ -418,6 +446,9 @@ export class Session {
       const scroll = s.scroll ?? 0;
       if (!has || this.#scroll.get(s.name) !== scroll) {
         if (!has && !this.#makeRoom(wanted)) continue; // the host holds no more: not until one goes
+        // The host counts a surface it creates from 0, one it lost too
+        // (SPEC §9.10).
+        if (!has) this.link.acks.reset(s.name);
         let n: number | undefined;
         if (this.#marking && this.#markN === 0) {
           // The loss's mark: a numbered command is answered whatever comes
@@ -446,10 +477,11 @@ export class Session {
         press: s.press ?? false,
         fit: s.fit ?? false,
         hover: s.hover ?? false,
+        pace: s.pace ?? false,
       };
       const old = this.#placed.get(s.name);
       if (!old || !samePlaced(old, p)) {
-        const have = this.#flags.get(s.name) ?? { press: false, fit: false, hover: false };
+        const have = this.#flags.get(s.name) ?? { press: false, fit: false, hover: false, pace: false };
         this.send(
           placeAt(s.name, at.x, at.y, {
             cols: p.cols,
@@ -459,11 +491,12 @@ export class Session {
             press: changed(have.press, p.press),
             fit: changed(have.fit, p.fit),
             hover: changed(have.hover, p.hover),
+            pace: changed(have.pace, p.pace),
           }),
         );
         this.counts.places++;
         this.#placed.set(s.name, p);
-        this.#flags.set(s.name, { press: p.press, fit: p.fit, hover: p.hover });
+        this.#flags.set(s.name, { press: p.press, fit: p.fit, hover: p.hover, pace: p.pace });
       }
     }
     for (const name of this.#names()) {
@@ -547,16 +580,31 @@ export class Session {
   }
 
   /**
-   * What is queued, to write with the frame: "" when nothing is. A ping
-   * waiting goes at its end, so that its pong says the terminal took the
-   * frame written before it.
+   * What is queued, to write with the frame: "" when nothing is. Each
+   * command carries the count of the events the program has read, and a
+   * paced surface sent nothing else gets a Ready (SPEC §9.10), so what it
+   * returns answers what the program has handled. A ping waiting goes at
+   * its end, so that its pong says the terminal took the frame written
+   * before it.
    */
   flush(): string {
-    let s = this.#out.join("");
+    const acks = this.link.acks;
+    let s = acks.stamp(this.#out.join(""));
     this.#out = [];
+    if (this.mode === "native" && !this.#closed) s += acks.ready();
     this.sent += s.length;
     if (this.#ping) s += this.#pingNow();
     return s;
+  }
+
+  // A Ready may be owed once the program has handled an event: it goes
+  // with the next flush, or on its own after READY_WAIT.
+  #owe() {
+    if (this.#readyTimer !== undefined) return;
+    this.#readyTimer = this.link.clock.setTimeout(() => {
+      this.#readyTimer = undefined;
+      if (this.mode === "native" && !this.#closed) this.link.ready();
+    }, READY_WAIT);
   }
 
   /**
@@ -596,7 +644,11 @@ export class Session {
    */
   watch(output: string | Uint8Array): void {
     const seen = this.#watch.scan(output);
-    if (seen === "reset") this.#reset = true;
+    if (seen === "reset") {
+      this.#reset = true;
+      // A full reset deletes every surface, and their counts with them.
+      this.link.acks.stamp("\x1bc");
+    }
     if (seen) this.#due();
   }
 
@@ -660,6 +712,7 @@ export class Session {
     for (const name of this.#names()) this.delete(name);
     const out = this.flush() + this.link.withdrawLate();
     this.#closed = true;
+    this.link.clock.clearTimeout(this.#readyTimer);
     return out;
   }
 
