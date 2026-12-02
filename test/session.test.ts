@@ -7,7 +7,7 @@ import assert from "node:assert/strict";
 import { doc, encode, res, SCROLL_VERTICAL, Scanner, setText } from "../src/index.ts";
 import { Link } from "../src/link.ts";
 import { pack } from "../src/msgpack.ts";
-import { READY_WAIT, Session, type SessionMessage, type Want } from "../src/session.ts";
+import { Session, type SessionMessage, type Want } from "../src/session.ts";
 import { Terminal } from "../src/terminal.ts";
 import { Host, type HostOptions } from "../src/test/index.ts";
 import { FakeClock, settle } from "./clock.ts";
@@ -605,8 +605,8 @@ describe("Session", () => {
     assert.equal(h.surface("f")!.textOf("t"), "z");
   });
 
-  test("a surface wanted with pace is placed with pace=1, and the Session answers its events: with the next frame, or on its own after READY_WAIT", async () => {
-    const { h, s, msgs, clock, frame } = await ready();
+  test("a surface wanted with pace is placed with pace=1, and the Session answers each read of its events once they are handled", async () => {
+    const { h, s, msgs, frame } = await ready();
     const doc = () => `<b id=d data-on=drag>d</b>`;
     s.layout([card("a", 0, 0, { pace: true, doc })]);
     frame();
@@ -620,17 +620,43 @@ describe("Session", () => {
     h.pointerDown(at(0.5));
     h.pointerMove(at(2.5));
     h.pointerMove(at(4.5));
-    assert.deepEqual(await drags(), ["dragstart 0"], "the drags wait for the answer");
-    frame();
-    assert.deepEqual(await drags(), ["drag 4"], "a frame with nothing else answers with a Ready, and the merged drag goes");
+    assert.deepEqual(await drags(), ["dragstart 0", "drag 4"], "the dragstart's Ready releases the drags held, merged");
     h.pointerMove(at(6.5));
-    assert.deepEqual(await drags(), []);
-    await clock.advance(READY_WAIT);
-    assert.deepEqual(await drags(), ["drag 6"], "with no frame, the Ready goes on its own");
+    assert.deepEqual(await drags(), ["drag 6"]);
     s.layout([card("a", 0, 0, { doc })]);
     frame();
     assert.equal(h.paced("a"), false, "a want without pace turns it off");
     assert.deepEqual(h.errors(), []);
+  });
+
+  test("a paced event that the program answers with nothing gets its Ready at the end of the turn that handled it, and one a flush answered gets none", async () => {
+    const out: string[] = [];
+    const link = new Link({ write: (w) => out.push(w), known: { native: true }, clock: new FakeClock() });
+    let flushIn = false;
+    const s = new Session({
+      link,
+      onMessage: (m) => {
+        if (m.kind === "event" && flushIn) {
+          s.send(setText("a", "t", "x"));
+          out.push(s.flush());
+        }
+      },
+    });
+    s.detect();
+    await settle();
+    s.layout([card("a", 0, 0, { pace: true })]);
+    s.flush();
+    const drag = encode([["a", "ev"], ["s", "a"], ["e", "drag"]], pack({ c: 1, r: 0 }));
+    link.bytes(drag + drag);
+    assert.deepEqual(out, [], "nothing while the read's messages are handled");
+    await Promise.resolve();
+    assert.deepEqual(out, ["\x1b]7279;a=ready:s=a:q=2:ack=2\x1b\\"], "one Ready for the read, on the next microtask");
+    out.length = 0;
+    flushIn = true;
+    link.bytes(drag);
+    await Promise.resolve();
+    assert.equal(out.length, 1, "no Ready: the flush answered the surface");
+    assert.match(out[0]!, /^\x1b\]7279;a=delta:s=a:q=2:ack=3;[^\x1b]*\x1b\\$/);
   });
 
   test("ping: a pong once the terminal took the frame before it, or after 100 ms without one", async () => {

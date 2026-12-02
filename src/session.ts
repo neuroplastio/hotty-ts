@@ -26,9 +26,9 @@
  * - **Answers.** Every event it hands the program is counted, and every
  *   command it returns carries the count (SPEC §9.10, SDK.md §4.9). A
  *   surface the program wants with pace that is sent nothing after the
- *   program read its events gets a Ready with the next flush, or on its
- *   own if no flush comes within {@link READY_WAIT}: a program needs no
- *   code of its own to answer.
+ *   program read its events gets a Ready once the messages of that read
+ *   are handled, on the next microtask, unless a flush in the meantime
+ *   answered it: a program needs no code of its own to answer.
  *
  * In a terminal that is not a host the mode is text, and the Session sends
  * nothing: the program draws everything in cells.
@@ -179,12 +179,6 @@ export const DEFAULT_LIMIT = 48;
 /** How long a ping waits for a frame to go with before it goes on its own. */
 export const PING_WAIT = 100;
 
-/**
- * How long, after the events of a read, a Ready owed to a paced surface
- * waits for a flush to go with before it goes on its own (SPEC §9.10).
- */
-export const READY_WAIT = 50;
-
 // Numbers a loss's marks (the Session's marking) above any number a program
 // picks for its own commands, and well under 2^53.
 const MARK_BASE = 2 ** 40;
@@ -309,7 +303,7 @@ export class Session {
   #watch = new Watcher();
   #relayoutDue = false;
   #reset = false; // a full reset went out: the host has no documents
-  #readyTimer: unknown; // a Ready owed waits for a flush
+  #readyQueued = false; // a check for a Ready owed waits for the read's messages to be handled
 
   constructor(options: SessionOptions) {
     this.link = options.link;
@@ -597,14 +591,17 @@ export class Session {
     return s;
   }
 
-  // A Ready may be owed once the program has handled an event: it goes
-  // with the next flush, or on its own after READY_WAIT.
+  // A Ready may be owed once the program has handled an event. The link
+  // hands over a read's messages in one go, so a microtask runs once all
+  // of them are handled: it sends the Ready still owed, none to a surface
+  // that a flush in the meantime sent a command (SDK.md §4.3).
   #owe() {
-    if (this.#readyTimer !== undefined) return;
-    this.#readyTimer = this.link.clock.setTimeout(() => {
-      this.#readyTimer = undefined;
+    if (this.#readyQueued) return;
+    this.#readyQueued = true;
+    queueMicrotask(() => {
+      this.#readyQueued = false;
       if (this.mode === "native" && !this.#closed) this.link.ready();
-    }, READY_WAIT);
+    });
   }
 
   /**
@@ -712,7 +709,6 @@ export class Session {
     for (const name of this.#names()) this.delete(name);
     const out = this.flush() + this.link.withdrawLate();
     this.#closed = true;
-    this.link.clock.clearTimeout(this.#readyTimer);
     return out;
   }
 

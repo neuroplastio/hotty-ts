@@ -189,8 +189,9 @@ answers for the program:
   command `send` writes. `link.ready()` writes the `a=ready` commands owed
   to paced surfaces that were sent nothing since.
 - The `Session` stamps what `flush` returns and puts the Ready owed after
-  it, so a frame answers what the program read. With no frame within
-  `READY_WAIT` (50 ms) of an event, it sends them on its own.
+  it, so a frame answers what the program read. Once the messages of one
+  read are handled, on the next microtask, it sends the Ready still owed,
+  none to a surface a command already answered.
 - A precise drag, `data-on="drag path"` beside `data-steps`, keeps every
   point: `drag()` has `points`, `{ x, y, ms }` since the event before, and
   a pen's `pressure`. A merged drag carries all of them.
