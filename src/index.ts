@@ -17,6 +17,8 @@
  *   which {@link unpack} reads.
  * - A {@link Detector} decides whether the terminal is a host, with the time
  *   passed in.
+ * - {@link Acks} keeps the counts a program answers its paced surfaces with
+ *   (SPEC §9.10), and stamps them on what it sends.
  * - {@link parseKey}, {@link decodeKeys} and {@link Keymap} say what a text
  *   field does with a key (SPEC §10.2, §10.4), and {@link TERMINAL_KEYS} is
  *   the SDK's keymap.
@@ -36,6 +38,7 @@ export * from "./constants.ts";
 export { Control, type ControlLike, type Pair } from "./control.ts";
 export { encode, cleanValue, type EncodeOptions } from "./encode.ts";
 export * from "./commands.ts";
+export { Acks, ackOf, withAck } from "./acks.ts";
 export { validName, surfaceName } from "./names.ts";
 export { DEFAULT_MAX, Decoder, type Fed, type Result } from "./decoder.ts";
 export { Scanner, SCAN_MAX, type Segment, type ScannerOptions } from "./scanner.ts";

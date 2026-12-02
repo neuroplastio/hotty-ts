@@ -9,19 +9,29 @@ export const MAX_SIZE = 1000;
 /** The longest a surface name is (SPEC §3.5). */
 export const MAX_NAME = 64;
 /**
- * The newest protocol version this SDK speaks (SPEC §4): hotty 0.10. It speaks
- * 0.9 too ({@link VERSIONS}).
+ * The newest protocol version this SDK speaks (SPEC §4): hotty 0.11. It speaks
+ * 0.10 too ({@link VERSIONS}).
  */
-export const VERSION = "0.10";
+export const VERSION = "0.11";
 /**
  * Every protocol version this SDK speaks, lowest first (SPEC §4, §15). Its
- * query lists them (`v=0.9,0.10`), and a host's capabilities must
+ * query lists them (`v=0.10,0.11`), and a host's capabilities must
  * name one of them for the SDK to use the host: `caps.v` is the version the
- * session is in. A 0.9 host sends no kind of pointer, no finger, no
- * gesture and no wheel (SDK.md §3.8). Versions compare as numbers: 0.10 is
- * after 0.9.
+ * session is in. A 0.10 host paces nothing, and sends no move, no points
+ * of a drag, no steps on a click and no times (SDK.md §3.8). Versions
+ * compare as numbers: 0.10 is after 0.9.
  */
-export const VERSIONS: readonly string[] = ["0.9", "0.10"];
+export const VERSIONS: readonly string[] = ["0.10", "0.11"];
+
+/**
+ * Whether version v comes before w, each `major.minor` compared as numbers
+ * (SPEC §4): 0.9 is before 0.10.
+ */
+export function versionBefore(v: string, w: string): boolean {
+  const [vm = 0, vn = 0] = v.split(".").map(Number);
+  const [wm = 0, wn = 0] = w.split(".").map(Number);
+  return vm < wm || (vm === wm && vn < wn);
+}
 
 /**
  * The version a host that speaks `spoken` answers a query listing `listed`
@@ -73,6 +83,8 @@ export const EVENT_GESTURE_END = "gestureend";
 export const EVENT_WHEEL = "wheel";
 /** The terminal's event for another kind of pointer than the program last heard of (SPEC §9). */
 export const EVENT_POINTER = "pointer";
+/** The event kind for where the pointer is over an element with move in its data-on, with no button held (SPEC §9.4). */
+export const EVENT_MOVE = "move";
 
 /**
  * The kinds of pointer, as Pointer Events name `pointerType` (SPEC §9): an
@@ -112,6 +124,7 @@ export const EVENT_KINDS = [
   "blur",
   "fit",
   "hover",
+  EVENT_MOVE,
   "view",
   "dragstart",
   "drag",

@@ -1,6 +1,6 @@
 // The conformance vectors' SDK sections (conformance/README.md): wire,
-// build, encode, decode, scan, detect, keys, keymap and edit, every one of
-// them.
+// build, encode, decode, scan, detect, keys, keymap, edit and pace, every
+// one of them.
 
 import assert from "node:assert/strict";
 import { existsSync, readFileSync } from "node:fs";
@@ -93,13 +93,14 @@ function placement(p: Any): hotty.Placement {
     hover: p.hover,
     keepCursor: p.keep_cursor,
     backdrop: p.backdrop,
+    pace: p.pace,
   };
 }
 
 function build(b: Any): string {
   const a = b.args ?? {};
   const o = b.options ?? {};
-  const ro: hotty.ReplyOptions = { n: o.n, q: o.q };
+  const ro: hotty.ReplyOptions = { n: o.n, q: o.q, ack: o.ack };
   switch (b.build) {
     case "query":
       return hotty.query(a.n, { late: o.late });
@@ -146,7 +147,9 @@ function build(b: Any): string {
     case "hit":
       return hotty.hit(a.surface, a.c, a.r, ro);
     case "edit":
-      return hotty.edit(a.names ?? [], ro);
+      return hotty.edit(a.names ?? [], { ...ro, pace: o.pace });
+    case "ready":
+      return hotty.ready(a.surface ?? "", ro);
     case "menu":
       return hotty.menu(a.menu, ro);
     case "menu_show":
@@ -238,6 +241,8 @@ function eventView(e: hotty.Event) {
   const cmd = e.command();
   const g = e.gesture();
   const w = e.wheel();
+  const mv = e.move();
+  const st = e.step();
   return {
     surface: e.surface || null,
     kind: e.kind,
@@ -250,7 +255,20 @@ function eventView(e: hotty.Event) {
     mods: e.mods(),
     link: link ? { href: link.href, url: nul(link.url) } : null,
     fit_rows: nul(e.fitRows()),
-    drag: drag ? { ...drag, x: nul(drag.x), y: nul(drag.y), tx: nul(drag.tx), ty: nul(drag.ty) } : null,
+    drag: drag
+      ? {
+          c: drag.c,
+          r: drag.r,
+          x: nul(drag.x),
+          y: nul(drag.y),
+          tx: nul(drag.tx),
+          ty: nul(drag.ty),
+          points: drag.points ? drag.points.map((p) => [p.x, p.y, p.ms]) : null,
+          pressure: nul(drag.pressure),
+        }
+      : null,
+    move: mv ? { c: nul(mv.c), r: nul(mv.r), x: nul(mv.x), y: nul(mv.y), out: mv.out } : null,
+    step: st ? { x: nul(st.x), y: nul(st.y) } : null,
     hover: hover ? { c: nul(hover.c), r: nul(hover.r), out: hover.out } : null,
     area: nul(e.area()),
     button: nul(e.button()),
@@ -263,7 +281,7 @@ function eventView(e: hotty.Event) {
     gesture: g ? { ...g, x: nul(g.x), y: nul(g.y) } : null,
     wheel: w ? { ...w, x: nul(w.x), y: nul(w.y) } : null,
     view: view ? { areas: view.areas, at_end: view.atEnd } : null,
-    command: cmd ? { name: cmd.name, key: cmd.key, text: cmd.text ?? "", has_text: cmd.text !== undefined } : null,
+    command: cmd ? { name: cmd.name, key: cmd.key, text: cmd.text ?? "", has_text: cmd.text !== undefined, times: cmd.times } : null,
   };
 }
 
@@ -467,5 +485,59 @@ sections("edit", (v) => {
     for (const k of ["value", "caret", "anchor", "changed"]) {
       if (k in st) assert.deepEqual(got[k], st[k], `step ${i} (${what}): ${k}`);
     }
+  });
+});
+
+// --- pace --------------------------------------------------------------------
+
+// Output as a Build vector's out has it: raw bytes, adjacent ones merged,
+// and commands, each decoded whole from its chunks, with its control's
+// keys in order.
+function commandsOf(out: string): Any[] {
+  const dec = new hotty.Decoder();
+  const got: Any[] = [];
+  for (const s of oscSegments(out)) {
+    if (s.raw !== undefined) {
+      const last = got.at(-1);
+      if (last && "raw" in last) last.raw += s.raw;
+      else got.push({ raw: s.raw });
+      continue;
+    }
+    const f = dec.feed(s.osc!);
+    if (f.result === "partial") continue;
+    assert.equal(f.result, "complete", "a command did not decode");
+    got.push({ cmd: { control: [...f.message.control], payload: Buffer.from(f.message.payload).toString("base64") } });
+  }
+  return got;
+}
+
+sections("pace", (v) => {
+  const acks = new hotty.Acks(v.v ?? hotty.VERSION);
+  const dec = new hotty.Decoder();
+  v.ops.forEach((op: Any, i: number) => {
+    if (op.read) {
+      for (const seq of op.read) {
+        const f = dec.feed(seq);
+        const e = f.result === "complete" ? f.message.event() : undefined;
+        assert.ok(e, `op ${i}: ${JSON.stringify(seq)} is no event`);
+        acks.read(e);
+      }
+    } else if (op.stamp !== undefined) {
+      const want = op.out.map((s: Any) =>
+        s.cmd
+          ? {
+              cmd: {
+                control: Object.entries(s.cmd.control),
+                payload: s.cmd.payload_b64 ?? Buffer.from(utf8.encode(s.cmd.payload ?? "")).toString("base64"),
+              },
+            }
+          : s,
+      );
+      // A stamped command's keys are compared in order: ack goes after
+      // every other key (SDK.md §4.9).
+      assert.deepEqual(commandsOf(acks.stamp(op.stamp)), want, `op ${i}: stamp`);
+    } else if (op.reset !== undefined) acks.reset(op.reset);
+    else if (op.reset_stream) acks.resetStream();
+    else assert.fail(`op ${i}: unknown ${JSON.stringify(op)}`);
   });
 });

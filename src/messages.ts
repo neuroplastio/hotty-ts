@@ -195,6 +195,51 @@ export interface Drag {
    */
   tx?: number;
   ty?: number;
+  /**
+   * A precise drag's points (SPEC §9.1), on an element with path beside
+   * drag in its data-on: every move the platform reported since the event
+   * before, oldest first, the last at x and y. Absent where the detail has
+   * none.
+   */
+  points?: Point[];
+  /** A pen's pressure at each point, from 0 to 1; absent where the detail has none, as for a mouse or a touch. */
+  pressure?: number[];
+}
+
+/** One move of a precise drag (SPEC §9.1). */
+export interface Point {
+  /** The step in the dragged element along its width; 0 along an axis without steps. */
+  x: number;
+  /** The step down its height; 0 along an axis without steps. */
+  y: number;
+  /** The whole milliseconds since the drag's press (a touch's touch-down), all on one clock. */
+  ms: number;
+}
+
+/**
+ * Where the pointer is over an element with move in its data-on, with no
+ * button held (SPEC §9.4); the modifier keys and the kind of pointer are
+ * the event's {@link Event.mods} and {@link Event.pointer}.
+ */
+export interface Move {
+  /** The surface's cell under the pointer, counted as a drag's are (SPEC §9.1); absent when out. */
+  c?: number;
+  r?: number;
+  /** The pointer's step in an element with data-steps; absent along an axis it does not count. */
+  x?: number;
+  y?: number;
+  /** The pointer left the element, or a button was pressed. */
+  out: boolean;
+}
+
+/**
+ * Where a pointer's click, press, auxclick or contextmenu landed in an
+ * element with data-steps (SPEC §9, Steps): the step along each axis it
+ * counts, absent along one it does not.
+ */
+export interface Step {
+  x?: number;
+  y?: number;
 }
 
 /**
@@ -278,6 +323,12 @@ export interface Command {
   key: string;
   /** A paste's text; absent when the clipboard holds none or the host cannot read it. */
   text?: string;
+  /**
+   * How many key presses it stands for: a held key's repeats merged on a
+   * paced stream (SPEC §10.6), 1 when the detail has none. The program
+   * does the command that many times, or what that many would do.
+   */
+  times: number;
 }
 
 export interface Link {
@@ -288,8 +339,12 @@ export interface Link {
 }
 
 // The kinds whose detail carries mods, and those that carry pointer (SPEC §9).
-const MODS = new Set<string>(["click", "press", "contextmenu", "auxclick", "dragstart", "drag", "dragend", "gesturestart", "wheel"]);
-const POINTERS = new Set<string>(["click", "press", "contextmenu", "dragstart", "gesturestart", "wheel", "pointer"]);
+const MODS = new Set<string>(["click", "press", "contextmenu", "auxclick", "dragstart", "drag", "dragend", "gesturestart", "wheel", "move"]);
+const POINTERS = new Set<string>(["click", "press", "contextmenu", "dragstart", "gesturestart", "wheel", "move", "pointer"]);
+// The kinds whose detail carries the pointer's step in t (SPEC §9, Steps).
+const STEPPED = new Set<string>(["click", "press", "auxclick", "contextmenu"]);
+// The kinds of a drag.
+const DRAGS = new Set<string>(["dragstart", "drag", "dragend"]);
 
 /**
  * What the user did in a surface (SPEC §9). Its detail is read by its kind
@@ -313,7 +368,11 @@ export class Event {
     this.kind = m.get("e") ?? "";
     this.target = m.get("t") ?? "";
     const t = DETAIL.get(this.kind);
-    this.#d = t && readBody(m.payload, t);
+    let d = t && readBody(m.payload, t);
+    // A point is three ints, and a pts holding anything else does not
+    // decode (SDK.md §3.9).
+    if (d && DRAGS.has(this.kind) && (d.pts as number[][] | undefined)?.some((p) => p.length !== 3)) d = undefined;
+    this.#d = d;
   }
 
   /**
@@ -379,9 +438,9 @@ export class Event {
    * POINTER_MOUSE, POINTER_PEN, POINTER_TOUCH or a later kind, which a
    * program takes as the mouse ({@link pointerKind}). Empty where the
    * detail has none: from the keyboard, on the events that follow a
-   * dragstart or a gesturestart, and in a 0.9 session. On a click, a press,
-   * a contextmenu, a dragstart, a gesturestart, a wheel and the terminal's
-   * pointer event.
+   * dragstart or a gesturestart. On a click, a press, a contextmenu, a
+   * dragstart, a gesturestart, a wheel, a move and the terminal's pointer
+   * event.
    */
   pointer(): string {
     if (!POINTERS.has(this.kind)) return "";
@@ -468,15 +527,48 @@ export class Event {
 
   /** A dragstart's, drag's or dragend's cell, and its steps. */
   drag(): Drag | undefined {
-    if (this.kind !== "dragstart" && this.kind !== "drag" && this.kind !== "dragend") return undefined;
-    const { c, r, x, y, tx, ty } = (this.#d ?? {}) as Partial<Drag>;
+    if (!DRAGS.has(this.kind)) return undefined;
+    const { c, r, x, y, tx, ty, pts, pressure } = (this.#d ?? {}) as Partial<Drag> & { pts?: number[][] };
     if (c === undefined || r === undefined) return undefined;
     const drag: Drag = { c, r };
     if (x !== undefined) drag.x = x;
     if (y !== undefined) drag.y = y;
     if (tx !== undefined) drag.tx = tx;
     if (ty !== undefined) drag.ty = ty;
+    if (pts !== undefined) drag.points = pts.map(([px, py, ms]) => ({ x: px!, y: py!, ms: ms! }));
+    if (pressure !== undefined) drag.pressure = [...pressure];
     return drag;
+  }
+
+  /**
+   * Where the pointer is over an element with move in its data-on (SPEC
+   * §9.4), or out; undefined for another kind, or a detail with neither a
+   * cell nor out.
+   */
+  move(): Move | undefined {
+    if (this.kind !== "move") return undefined;
+    const { c, r, x, y, out } = (this.#d ?? {}) as Partial<Move>;
+    if (out === true) return { out: true };
+    if (c === undefined || r === undefined) return undefined;
+    const mv: Move = { c, r, out: false };
+    if (x !== undefined) mv.x = x;
+    if (y !== undefined) mv.y = y;
+    return mv;
+  }
+
+  /**
+   * The pointer's step in t on a click, a press, an auxclick or a
+   * contextmenu of an element with data-steps (SPEC §9, Steps); undefined
+   * where the detail has neither x nor y, as from the keyboard.
+   */
+  step(): Step | undefined {
+    if (!STEPPED.has(this.kind)) return undefined;
+    const { x, y } = (this.#d ?? {}) as Step;
+    if (x === undefined && y === undefined) return undefined;
+    const st: Step = {};
+    if (x !== undefined) st.x = x;
+    if (y !== undefined) st.y = y;
+    return st;
   }
 
   /**
@@ -517,7 +609,7 @@ export class Event {
   /** A command's (SPEC §10.6); undefined for another kind or a detail with no name. */
   command(): Command | undefined {
     if (this.kind !== "command" || typeof this.#d?.name !== "string") return undefined;
-    const c: Command = { name: this.#d.name, key: (this.#d.key as string | undefined) ?? "" };
+    const c: Command = { name: this.#d.name, key: (this.#d.key as string | undefined) ?? "", times: (this.#d.times as number | undefined) ?? 1 };
     if (this.#d.text !== undefined) c.text = this.#d.text as string;
     return c;
   }
@@ -584,7 +676,7 @@ const isEmpty = (v: unknown): boolean => {
  * the SDK does not know is in raw.
  */
 export class Caps {
-  /** The protocol version the host answers in (SPEC §4): "0.9" or "0.10", for a host this SDK uses (VERSIONS). */
+  /** The protocol version the host answers in (SPEC §4): "0.10" or "0.11", for a host this SDK uses (VERSIONS). */
   readonly v: string | undefined;
   /** A cell's size in CSS pixels (SPEC §5.3); undefined when the host did not say. */
   readonly cellCss: { w: number; h: number } | undefined;

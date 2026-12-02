@@ -1,6 +1,6 @@
 // The package's version and the hotty version it speaks (gov P-5 rule 6):
-// an SDK's MAJOR.MINOR is the spec's, and its PATCH its own. hotty 0.9 is
-// @neuroplastio/hotty 0.9.x. The vectors are VERSION's (vectors.test.ts).
+// an SDK's MAJOR.MINOR is the spec's, and its PATCH its own. hotty 0.11 is
+// @neuroplastio/hotty 0.11.x. The vectors are VERSION's (vectors.test.ts).
 
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
@@ -19,14 +19,14 @@ test("the package's MAJOR.MINOR is the hotty version it speaks", () => {
 
 // The versions spoken (SPEC §4, §15).
 
-test("the SDK speaks 0.9 and 0.10, lowest first, as its query lists them", () => {
-  assert.deepEqual([hotty.VERSION, ...VERSIONS], ["0.10", "0.9", "0.10"]);
+test("the SDK speaks 0.10 and 0.11, lowest first, as its query lists them", () => {
+  assert.deepEqual([hotty.VERSION, ...VERSIONS], ["0.11", "0.10", "0.11"]);
   const d = new Decoder().feed(query(3).replace("\x1b[c", ""));
   assert.equal(d.result, "complete");
-  if (d.result === "complete") assert.equal(d.message.get("v"), "0.9,0.10");
+  if (d.result === "complete") assert.equal(d.message.get("v"), "0.10,0.11");
 });
 
-test("the detector takes a host that answers in 0.9 or 0.10, and refuses 0.8 and 99.0", () => {
+test("the detector takes a host that answers in 0.10 or 0.11, and refuses 0.9 and 99.0", () => {
   const outcome = (v: string) => {
     const det = new Detector();
     det.start(0);
@@ -34,21 +34,21 @@ test("the detector takes a host that answers in 0.9 or 0.10, and refuses 0.8 and
     if (f.result === "complete") det.reply(f.message.reply()!, 5);
     return [det.state, det.caps?.v];
   };
-  assert.deepEqual(outcome("0.8"), ["text", undefined]);
-  assert.deepEqual(outcome("0.9"), ["native", "0.9"]);
+  assert.deepEqual(outcome("0.9"), ["text", undefined]);
   assert.deepEqual(outcome("0.10"), ["native", "0.10"]);
+  assert.deepEqual(outcome("0.11"), ["native", "0.11"]);
   assert.deepEqual(outcome("0.1"), ["text", undefined]);
   assert.deepEqual(outcome("99.0"), ["text", undefined]);
 });
 
 test("the version a host answers in is the highest the query shares with the SDK, compared as numbers; none shared is undefined", () => {
+  assert.equal(answerVersion("0.10,0.11"), "0.11");
+  assert.equal(answerVersion("0.11,0.10"), "0.11");
   assert.equal(answerVersion("0.9,0.10"), "0.10");
-  assert.equal(answerVersion("0.10,0.9"), "0.10");
   assert.equal(answerVersion("0.10"), "0.10");
-  assert.equal(answerVersion("0.9"), "0.9");
   assert.equal(answerVersion("0.10,0.11,1.0", ["0.11", "1.0", "0.10"]), "1.0");
   assert.equal(answerVersion("0.9,0.11", ["0.9", "0.11"]), "0.11");
-  for (const none of ["0.8", "99.0", "0.1", "0.90", "", undefined]) assert.equal(answerVersion(none), undefined);
+  for (const none of ["0.9", "99.0", "0.1", "0.110", "", undefined]) assert.equal(answerVersion(none), undefined);
 });
 
 test("the test host answers a query in the shared version, and with EVERSION, 0.9,0.10, when none is shared", () => {

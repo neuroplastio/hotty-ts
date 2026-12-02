@@ -25,6 +25,15 @@ export interface ReplyOptions {
    * imply it: 0 for hit or with `n`, else 1 (SPEC §3.5).
    */
   q?: Quiet;
+  /**
+   * The events of the surface the command names, or with none of the
+   * terminal's stream, the program is done with (`ack`, SPEC §9.10): it
+   * answers a paced surface's rounds. It goes out last, after n and q. A
+   * program seldom gives it: the SDK layer keeps the count, and stamps it
+   * on what it sends ({@link Acks}, SDK.md §4.9). Send it only in a 0.11
+   * session.
+   */
+  ack?: number;
 }
 
 /** The options of {@link doc}. */
@@ -101,10 +110,21 @@ export interface Placement {
    * that places a backdrop every frame says so every time. A host without
    * the feature `backdrop` (`caps.has("backdrop")`) ignores it and draws
    * the surface over the text, so a program asks first, and without it
-   * draws in cells instead. It is the last field (SDK.md Appendix A),
-   * though `b` goes out after `z`.
+   * draws in cells instead. It is the last field but pace (SDK.md
+   * Appendix A), though `b` goes out after `z`.
    */
   backdrop?: boolean;
+  /**
+   * Paces the surface's frequent events by the program's answers
+   * (`pace=1`, SPEC §9.10), or stops pacing them (`pace=0`): while the
+   * program has not answered the last round of its events, the host holds
+   * its next drags, moves, wheels, gestures, hovers, carets, views, fits
+   * and inputs, and merges them, so a slow or far program never reads a
+   * backlog. The program then answers each round it reads: a Session or a
+   * Terminal does it for it ({@link Acks}). Like press, it belongs to the
+   * surface. It goes out after `v`; send it only in a 0.11 session.
+   */
+  pace?: boolean;
 }
 
 // command encodes a command with its default quiet level and the options:
@@ -117,7 +137,12 @@ function command(ctl: Control, payload: Uint8Array | string | undefined, def: Qu
   if (opts?.q !== undefined) q = opts.q;
   if (numbered) ctl = ctl.with("n", opts.n!);
   if (q !== (numbered ? REPLY_ALWAYS : REPLY_ON_ERROR)) ctl = ctl.with("q", q);
-  return encode(ctl, payload);
+  return encode(withAckOption(ctl, opts), payload);
+}
+
+// The control with the reply option ack, when given, after every other key.
+function withAckOption(ctl: Control, opts: ReplyOptions | undefined): Control {
+  return opts?.ack === undefined ? ctl : ctl.with("ack", Math.trunc(opts.ack));
 }
 
 /** Options of {@link query}. */
@@ -134,7 +159,7 @@ export interface QueryOptions {
 /**
  * Asks whether the terminal is a hotty host that speaks a version this SDK
  * does ({@link VERSIONS}), fenced by Primary Device Attributes (SPEC §4):
- * `a=q:n=<n>:v=0.9,0.10`, lowest first. A host
+ * `a=q:n=<n>:v=0.10,0.11`, lowest first. A host
  * replies to the query, numbered n, before the DA1 answer every terminal
  * sends: its capabilities, or EVERSION when it speaks no version the query
  * lists.
@@ -181,7 +206,7 @@ function placementControl(surface: string, p: Placement): Control {
   }
   if (p.z) pairs.push(["z", p.z]);
   if (p.backdrop) pairs.push(["b", 1]);
-  for (const [k, f] of [["p", p.press], ["f", p.fit], ["v", p.hover]] as const) if (f !== undefined) pairs.push([k, f ? 1 : 0]);
+  for (const [k, f] of [["p", p.press], ["f", p.fit], ["v", p.hover], ["pace", p.pace]] as const) if (f !== undefined) pairs.push([k, f ? 1 : 0]);
   if (p.keepCursor) pairs.push(["C", 1]);
   return new Control(pairs);
 }
@@ -392,7 +417,20 @@ export function hit(surface: string, c: number, r: number, opts?: ReplyOptions):
   let ctl = new Control([["a", "hit"], ["s", surface], ["c", Math.trunc(c)], ["r", Math.trunc(r)]]);
   if (opts?.n !== undefined) ctl = ctl.with("n", opts.n);
   if (opts?.q !== undefined && opts.q !== REPLY_ALWAYS) ctl = ctl.with("q", opts.q);
-  return encode(ctl);
+  return encode(withAckOption(ctl, opts));
+}
+
+/** The options of {@link edit}. */
+export interface EditOptions extends ReplyOptions {
+  /**
+   * Paces a held key's repeats by the program's answers (`pace=1`, SPEC
+   * §10.6, §9.10): while the terminal's stream has a round out, the host
+   * holds the next repeat and counts on, and sends one command with
+   * {@link Command.times}. Like take, it belongs to the screen; an edit
+   * without it sends each repeat as it comes. Send it only in a 0.11
+   * session.
+   */
+  pace?: boolean;
 }
 
 /**
@@ -402,8 +440,24 @@ export function hit(surface: string, c: number, r: number, opts?: ReplyOptions):
  * of their bytes. Each replaces the last; none takes nothing. It holds for
  * the screen it is sent on.
  */
-export function edit(names: readonly string[], opts?: ReplyOptions): string {
-  return command(new Control([["a", "edit"], ["take", names.join(",")]]), undefined, NO_REPLY, opts);
+export function edit(names: readonly string[], opts?: EditOptions): string {
+  let ctl = new Control([["a", "edit"], ["take", names.join(",")]]);
+  if (opts?.pace) ctl = ctl.with("pace", 1);
+  return command(ctl, undefined, NO_REPLY, opts);
+}
+
+/**
+ * Answers a paced surface's events, or with no surface ("") the terminal's
+ * stream, and changes nothing (`a=ready`, SPEC §9.10): what a program sends
+ * when it has read events and has nothing else to send there. Its
+ * {@link ReplyOptions.ack} is the count it answers, which {@link Acks}
+ * keeps and stamps. Never answered unless asked. Send it only in a 0.11
+ * session: a 0.10 host answers it EINVAL.
+ */
+export function ready(surface = "", opts?: ReplyOptions): string {
+  let ctl = new Control([["a", "ready"]]);
+  if (surface !== "") ctl = ctl.with("s", surface);
+  return command(ctl, undefined, NO_REPLY, opts);
 }
 
 /** An action of a program's menu, or a group of them (SPEC §10.7). Items nest at most {@link MENU_DEPTH} deep. */
