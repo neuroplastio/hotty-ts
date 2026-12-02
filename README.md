@@ -7,19 +7,19 @@ user does in them. It follows the hotty repository's SDK.md: the same two
 layers, names and defaults as the other SDKs, and every SDK section of the
 conformance vectors.
 
-It speaks hotty 0.10 and 0.9 (SPEC §15): a host's replies and events carry
+It speaks hotty 0.11 and 0.10 (SPEC §15): a host's replies and events carry
 msgpack bodies (SPEC §3.3), its query lists the versions it speaks
-(`a=q:n=1:v=0.9,0.10`, SPEC §4), and keys are named as myelin key names 0.1 names them (SPEC
+(`a=q:n=1:v=0.10,0.11`, SPEC §4), and keys are named as myelin key names 0.1 names them (SPEC
 §10.4): `ctrl+a`, `arrow_left`, `shift+g`, and `mod+s` in a binding. A
-terminal that speaks neither, an 0.8 one included, is no host to it,
-and the program draws in cells. Moving a program from 0.9 is CHANGES.md's
-"Upgrading from 0.9" in the hotty repository, and SDK.md's Appendix I.
+terminal that speaks neither, a 0.9 one included, is no host to it,
+and the program draws in cells. Moving a program from 0.10 is CHANGES.md's
+"Upgrading from 0.10" in the hotty repository, and SDK.md's Appendix J.
 
 ```
 npm install @neuroplastio/hotty
 ```
 
-The 0.10.x package line speaks hotty 0.10 and 0.9. This repository owns the patch number.
+The 0.11.x package line speaks hotty 0.11 and 0.10. This repository owns the patch number.
 
 ```ts
 import { NoTerminalError, Terminal } from "@neuroplastio/hotty/terminal";
@@ -59,7 +59,7 @@ h.surface("hello-hello")?.text(); // "Hello, HTML in the terminal."
 
 | import | what it is | SDK.md |
 | --- | --- | --- |
-| `@neuroplastio/hotty` | the wire layer: builders (with the op builders `text`, `attr`, `varOp`, …, the menu's, `touch` and `setField`), `encode`, `Decoder`, `Scanner`, `Detector`, `Reply`, `Event`, `Caps`, `unpack` for msgpack, what a host or a relay reads of a program's commands (`deltaOf`, `menuOf`, `menuShowOf`, `menuLevelOf`, `menuFind`, `touchOf`), and keys: `parseKey`, `decodeKeys`, `Keymap`, `TERMINAL_KEYS`. Pure: no I/O, no dependencies | §3 |
+| `@neuroplastio/hotty` | the wire layer: builders (with the op builders `text`, `attr`, `varOp`, …, the menu's, `touch`, `setField` and `ready`), `encode`, `Decoder`, `Scanner`, `Detector`, `Reply`, `Event`, `Caps`, `Acks` with `ackOf` and `withAck`, `unpack` for msgpack, what a host or a relay reads of a program's commands (`deltaOf`, `menuOf`, `menuShowOf`, `menuLevelOf`, `menuFind`, `touchOf`), and keys: `parseKey`, `decodeKeys`, `Keymap`, `TERMINAL_KEYS`. Pure: no I/O, no dependencies | §3 |
 | `@neuroplastio/hotty/field` | `Field`, a text field's value, caret and selection edited by SPEC §10.2's actions, for a program that draws its fields in cells | §4.6 |
 | `@neuroplastio/hotty/terminal` | `Terminal`, for a program with a terminal: one that prints documents and exits, asks a question, or streams a chart | §4.1 |
 | `@neuroplastio/hotty/session` | `Session`, for a UI framework's adapter: modes, layout, relayout, limits, messages | §4.3 |
@@ -175,6 +175,38 @@ which returns whether it was hotty's, and `link.da1()` with a DA1 answer it
 does not keep. Detection then decides on the reply to the query alone, and is
 done 300 ms later. A byte stream goes to `link.bytes(chunk)`.
 
+## Pacing
+
+A surface that hears many events, a canvas that is drawn on, a map that
+is panned, is wanted with `pace: true`. In a 0.11 session the host then
+holds its drags, moves, wheels, gestures, hovers, carets, views, fits and
+inputs while the program has not answered the events before them, and
+merges them, so the program never reads a backlog (SPEC §9.10). The SDK
+answers for the program:
+
+- The `Link` counts each event as it hands it over (`link.acks`, an
+  `Acks`), before any handler runs, and stamps `ack`, the count, on every
+  command `send` writes. `link.ready()` writes the `a=ready` commands owed
+  to paced surfaces that were sent nothing since.
+- The `Session` stamps what `flush` returns and puts the Ready owed after
+  it, so a frame answers what the program read. With no frame within
+  `READY_WAIT` (50 ms) of an event, it sends them on its own.
+- A precise drag, `data-on="drag path"` beside `data-steps`, keeps every
+  point: `drag()` has `points`, `{ x, y, ms }` since the event before, and
+  a pen's `pressure`. A merged drag carries all of them.
+
+An adapter that writes commands of its own, past the `Link`, stamps them
+with `link.acks.stamp(bytes)`. `Acks` is pure, for a relay or a program
+that keeps its own loop: `read(event)`, `stamp(text)`, `reset(surface)`,
+`resetStream()` and `ready()`. `ackOf(message)` reads a command's ack,
+and `withAck(control, n)` sets one, as a relay does for each hop. In a
+0.10 session nothing is paced, and nothing is stamped.
+
+Also new in 0.11: `data-on="move"` sends `move` while no button is held
+(`move()` is `{ c, r, x?, y?, out }`), a pointer's press, click,
+contextmenu and auxclick on an element with `data-steps` carry their step
+(`step()`), and a held key's repeated `command` carries `times`.
+
 ## Text fields in cells
 
 A program that draws its fields in cells can give them the same keymap
@@ -249,9 +281,9 @@ nothing of them (SDK.md §4.8). What the program hears follows the input:
   frame. Zoom on one that is not `precise` or holds `MOD_CTRL`, and pan on
   a `precise` one.
 
-A whiteboard is `data-on="drag gesture wheel aux"` with `touch-action:
-none`. A 0.9 host sends none of this: offer keys or controls to zoom and
-pan there, and take an event with no kind as the mouse's.
+A whiteboard is `data-on="drag path move gesture wheel aux"` with
+`touch-action: none`, wanted with `pace: true`. A 0.10 host sends no
+`move` and no points: draw the stroke through the drags it sends.
 
 A map that pans and zooms, with `<div id=map data-on="drag gesture wheel"
 style="touch-action: none">`:
@@ -320,11 +352,12 @@ keepCursor })`.
   `contextmenu` exposes the pointer's cell through `c()` and `r()` when
   present. `finger()` is undefined where absent, `0` being the first
   finger; `cut()` is false where absent, and `pointer()` `""`.
-- **Versions.** `VERSION` is `"0.10"` and `VERSIONS` is `["0.9", "0.10"]`.
+- **Versions.** `VERSION` is `"0.11"` and `VERSIONS` is `["0.10", "0.11"]`.
   The query advertises both, lowest first. Detection accepts either.
-  Read `caps.v` to tell the sessions apart: a 0.9 one hears no kind, no
-  finger, no gesture and no wheel. `answerVersion(listed)` returns the
-  highest shared version, compared as numbers (0.10 after 0.9), or
+  Read `caps.v` to tell the sessions apart: a 0.10 one paces nothing and
+  hears no move, no points and no steps on a click. `versionBefore(v, w)`
+  compares two as numbers. `answerVersion(listed)` returns the
+  highest shared version, compared as numbers (0.11 after 0.10), or
   `undefined` for `EVERSION`. The test host negotiates both versions and
   sends each session its version's events (HOST.md §5).
 - **Errors** are exceptions: `HottyError` (from `reply.err()`), and
@@ -369,15 +402,15 @@ keepCursor })`.
 ## Conformance
 
 The vectors are the hotty repository's `conformance/vectors.json`, of
-version 0.10, copied to `test/testdata`, and checked against a checkout of
+version 0.11, copied to `test/testdata`, and checked against a checkout of
 hotty when one is at hand (`HOTTY_DIR`, by default `../../hotty/main`).
 
 - **SDK sections.** `wire`, `build`, `encode`, `decode`, `scan`, `detect`,
-  `keys`, `keymap` and `edit` all run, and none is skipped: the runner
+  `keys`, `keymap`, `edit` and `pace` all run, and none is skipped: the runner
   declares every `requires`. Characters are grapheme clusters, from
   `Intl.Segmenter`, which Node and Bun both have (`graphemes`).
 - **Host section.** The runner checks all host vectors whose `requires`
-  it supports, including `speaks-0.9`, and its wheel steps; the touch and
+  it supports, including `speaks-0.10`, and its wheel steps; the touch and
   pinch vectors need a layout, and are skipped. Geometry fixtures supply pointer
   hits and measurements for placements that fit their contents.
   Use `Host.pointerDown`, `pointerMove` and `pointerUp` to test a held
@@ -388,7 +421,10 @@ hotty when one is at hand (`HOTTY_DIR`, by default `../../hotty/main`).
   `fingerDragStart`, `fingerDragMove` and `fingerDragEnd` drag with several
   fingers, each with its finger, `gestureStart`, `gestureMove` and
   `gestureEnd` play a gesture of fingers or a touchpad, and `wheel` turns
-  the wheel by CSS pixels.
+  the wheel by CSS pixels. A `PointerHit`'s `ms` and `pressure` give a
+  precise drag's points their time and a pen's pressure.
+  In a 0.11 session the host paces a surface placed with `pace=1` with one
+  round out at a time, and `Host.paced(surface)` says whether it does.
   The host keeps each control's `rev` and text selection, takes `a=field`
   and sends `caret`. Focus fixup keeps the keyboard on the surface and
   commits an edited field still in the document if its value changed.
