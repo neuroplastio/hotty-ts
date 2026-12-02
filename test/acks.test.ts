@@ -12,10 +12,11 @@ const event = (s: string) => {
   return f.message.event()!;
 };
 
-test("ackOf reads a whole number from 0 to 2^53 − 1 in decimal, and nothing else", () => {
+test("ackOf reads a whole number from 0 to 2^53 − 1 in decimal without leading zeros, and nothing else", () => {
   assert.equal(ackOf([["a", "ready"], ["ack", "7"]]), 7);
+  assert.equal(ackOf([["ack", "0"]]), 0);
   assert.equal(ackOf({ a: "ready", ack: "9007199254740991" }), 9007199254740991);
-  for (const bad of ["", "-1", "+1", "1.5", "0x1", "9007199254740992"]) assert.equal(ackOf([["ack", bad]]), undefined, bad);
+  for (const bad of ["", "-1", "+1", "1.5", "0x1", "07", "00", "9007199254740992"]) assert.equal(ackOf([["ack", bad]]), undefined, bad);
   assert.equal(ackOf([["a", "ready"]]), undefined);
   const f = new Decoder().feed(ready("x", { ack: 3 }));
   assert.equal(f.result, "complete");

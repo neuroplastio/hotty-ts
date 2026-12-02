@@ -16,12 +16,12 @@ const OUT = new RegExp(`\\x1b\\]${NUMBER};([^;\\x07\\x1b]*)((?:;[^\\x07\\x1b]*)?
 
 /**
  * A command's `ack` (SPEC §9.10): a whole number from 0 to 2^53 − 1 in
- * decimal, or undefined where the command has none, or one that is not
+ * decimal without leading zeros, or undefined where the command has none, or one that is not
  * such a number, which a host answers EINVAL.
  */
 export function ackOf(m: Message | ControlLike): number | undefined {
   const v = m instanceof Message ? m.get("ack") : Control.from(m).get("ack");
-  if (v === undefined || !/^[0-9]+$/.test(v)) return undefined;
+  if (v === undefined || !/^(0|[1-9][0-9]*)$/.test(v)) return undefined;
   const n = Number(v);
   return n <= MAX_ACK ? n : undefined;
 }
