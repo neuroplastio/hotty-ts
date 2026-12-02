@@ -56,7 +56,7 @@ function sent(h: Host): { replies: Reply[]; events: Event[] } {
 }
 
 // The host requirements supported by this runner (conformance/README.md).
-const implements_ = new Set(["hover", "count", "menu", "speaks-0.9", "menu-key"]);
+const implements_ = new Set(["hover", "count", "menu", "speaks-0.10", "menu-key"]);
 const requires = (v: Any): string[] => [v.requires ?? []].flat();
 
 // The events a step made, against the step's: kind, surface, target (null:

@@ -25,6 +25,7 @@ import {
   place,
   placeAt,
   query,
+  ready,
   remove,
   res,
   scroll,
@@ -205,14 +206,14 @@ describe("Host bodies", () => {
     h.write(query(1) + focus("nope", "", { n: 2 }));
     const [q, err] = h.replies();
     const body = typed(q!.payload);
-    assert.equal(body.v, "0.10");
+    assert.equal(body.v, "0.11");
     assert.deepEqual(body.scale, new Float(2));
     assert.deepEqual(body.cellcss, { w: new Float(4.5), h: new Float(9) });
     assert.deepEqual(body.features, ["hover", "count", "menu"]);
     assert.deepEqual(body.later, [1, new Float(0.5)]);
     assert.ok(!("host" in body));
     const caps = q!.reply()!.caps()!;
-    assert.deepEqual([caps.v, caps.scale, caps.cellCss, caps.raw.later], ["0.10", 2, { w: 4.5, h: 9 }, [1, 0.5]]);
+    assert.deepEqual([caps.v, caps.scale, caps.cellCss, caps.raw.later], ["0.11", 2, { w: 4.5, h: 9 }, [1, 0.5]]);
     assert.deepEqual([caps.has("menu"), caps.has("passthrough")], [true, false]);
     assert.deepEqual(typed(err!.payload), { code: "ENOENT", detail: "no surface nope" });
     assert.deepEqual([err!.reply()!.code, err!.reply()!.detail], ["ENOENT", "no surface nope"]);
@@ -403,7 +404,7 @@ describe("Host keys", () => {
     old.becomeHost();
     assert.deepEqual(
       old.replies().map((r) => [r.get("a"), r.get("n"), r.reply()!.code, r.reply()!.detail]),
-      [["err", "7", "EVERSION", "0.9,0.10"]],
+      [["err", "7", "EVERSION", "0.10,0.11"]],
       "answered as any query: one that lists no version is EVERSION",
     );
     const h = new Host({ text: true });
@@ -820,7 +821,7 @@ describe("Host 0.6", () => {
     assert.equal(h.pick("off"), false, "disabled");
     assert.equal(h.pick("nope"), false);
     const [cmd] = h.events();
-    assert.deepEqual([cmd!.kind, cmd!.surface, cmd!.target, cmd!.command()], ["command", "", "", { name: "reload", key: "" }]);
+    assert.deepEqual([cmd!.kind, cmd!.surface, cmd!.target, cmd!.command()], ["command", "", "", { name: "reload", key: "", times: 1 }]);
     // The alternate screen keeps its own menu, and leaving drops it.
     h.write("\x1b[?1049h");
     assert.equal(h.menu(), undefined);
@@ -1063,13 +1064,13 @@ test("focus does not restore a field disabled after blur", () => {
   }
 });
 
-test("Alt-primary returns the keyboard in 0.9 and 0.10", () => {
-  for (const version of ["0.9", "0.10"]) {
+test("Alt-primary returns the keyboard in 0.10 and 0.11", () => {
+  for (const version of ["0.10", "0.11"]) {
     const { h, s } = surface("<input id=f><b id=b>b</b>");
     h.write(encode([["a", "q"], ["v", version]]) + place("s", { cols: 20, rows: 2, press: true }) + focus("s", "f"));
     h.press("s", "b", ["alt"]);
     // A press with Alt held counts for the kind of pointer (SPEC §9).
-    assert.deepEqual(h.events().map((e) => e.kind), version === "0.9" ? ["blur"] : ["pointer", "blur"]);
+    assert.deepEqual(h.events().map((e) => e.kind), ["pointer", "blur"]);
     assert.equal(h.key("x"), false);
     assert.equal(s.value("f"), "");
   }
@@ -1189,22 +1190,53 @@ describe("Host fingers, gestures and the wheel (SPEC §9.1, §9.8, §9.9)", () =
       'ev pointer t= {"pointer":"eraser"}',
     ]);
   });
+});
 
-  test("a 0.9 session's second finger ends the first's drag, with no t and no cut, and nothing more until every finger lifts", () => {
+describe("Host pacing and precise drags (SPEC §9.1, §9.10)", () => {
+  const html = `<b id=br data-on="drag path" data-steps="10 2">br</b>`;
+  const setup = (more: { pace?: boolean } = {}) => {
+    seen = 0;
     const h = new Host();
-    h.write(encode([["a", "q"], ["v", "0.9"]]) + doc("s", html) + place("s", { cols: 20, rows: 4 }));
+    h.write(doc("s", html) + place("s", { cols: 12, rows: 1, ...more }));
+    h.setArea("s", "br", { c: 0, r: 0, w: 10, h: 1 });
+    h.usePointer("pen");
     h.take();
-    const a = h.fingerDragStart("s", "fa", 1, 0);
-    const b = h.fingerDragStart("s", "fb", 5, 1);
-    const c = h.fingerDragStart("s", "fb", 6, 1);
-    h.fingerDragEnd(a, "fa", 1, 0);
-    h.fingerDragEnd(b, "fb", 1, 0);
-    h.fingerDragEnd(c, "fb", 1, 0);
-    h.fingerDragStart("s", "fb", 6, 1);
-    assert.deepEqual(sent(h), [
-      'ev dragstart t=fa {"c":1,"r":0}',
-      'ev dragend t= {"c":1,"r":0}',
-      'ev dragstart t=fb {"c":6,"r":1,"y":0}',
-    ]);
+    return h;
+  };
+  const at = (x: number, ms: number, pressure?: number) => ({ surface: "s", target: "br", x, y: 0.5, ms, pressure });
+  let seen = 0;
+  // The events since the last call.
+  const details = (h: Host) =>
+    h.events().slice(seen, (seen = h.events().length)).map((e) => [e.kind, e.message.payload.length > 0 ? unpack(e.message.payload, { floats: true }) : null]);
+
+  test("a pen's precise drag carries its points, each with its time, and their pressure as floats, whole or not", () => {
+    const h = setup();
+    h.pointerDown(at(0.5, 0, 1));
+    h.pointerMove(at(2.5, 8, 1));
+    h.pointerMove(at(4.5, 16, 0.5));
+    h.pointerUp(at(4.5, 20, 0.25));
+    const d = details(h);
+    assert.deepEqual(d.map(([k]) => k), ["dragstart", "drag", "drag", "dragend"]);
+    assert.deepEqual(d[1]![1], { c: 2, r: 0, x: 3, y: 1, pts: [[3, 1, 8]], pressure: [new Float(1)] });
+    assert.deepEqual(d[2]![1], { c: 4, r: 0, x: 5, y: 1, pts: [[5, 1, 16]], pressure: [new Float(0.5)] });
+    assert.deepEqual(d[3]![1], { c: 4, r: 0, x: 5, y: 1, pts: [[5, 1, 20]], pressure: [new Float(0.25)] });
+  });
+
+  test("a paced surface holds its drags while the dragstart's round is out, merges their points, and sends them at the ack that answers it", () => {
+    const h = setup({ pace: true });
+    assert.equal(h.paced("s"), true);
+    h.pointerDown(at(0.5, 0, 1));
+    h.pointerMove(at(2.5, 8, 1));
+    h.pointerMove(at(4.5, 16));
+    assert.deepEqual(details(h).map(([k]) => k), ["dragstart"]);
+    h.write(ready("s", { ack: 0 }));
+    assert.deepEqual(details(h), [], "an ack no greater than the last answers nothing");
+    h.write(ready("s", { ack: 1 }));
+    assert.deepEqual(details(h), [["drag", { c: 4, r: 0, x: 5, y: 1, pts: [[3, 1, 8], [5, 1, 16]] }]], "pressure only while every point has it");
+    h.pointerMove(at(6.5, 24));
+    h.key("escape");
+    assert.deepEqual(details(h).map(([k]) => k), ["drag"], "a key's bytes send what is held first");
+    h.write(place("s", { cols: 12, rows: 1, pace: false }));
+    assert.equal(h.paced("s"), false);
   });
 });

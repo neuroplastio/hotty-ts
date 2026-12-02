@@ -51,40 +51,51 @@ test("the version a host answers in is the highest the query shares with the SDK
   for (const none of ["0.9", "99.0", "0.1", "0.110", "", undefined]) assert.equal(answerVersion(none), undefined);
 });
 
-test("the test host answers a query in the shared version, and with EVERSION, 0.9,0.10, when none is shared", () => {
+test("the test host answers a query in the shared version, and with EVERSION, 0.10,0.11, when none is shared", () => {
   const ask = (v: string | undefined) => {
     const h = new Host();
     h.write(encode(v === undefined ? [["a", "q"], ["n", 1]] : [["a", "q"], ["n", 1], ["v", v]]));
     const r = h.replies()[0]!.reply()!;
     return [r.ok, r.ok ? r.caps()?.v : r.code, r.detail];
   };
-  assert.deepEqual(ask("0.9,0.10"), [true, "0.10", undefined]);
+  assert.deepEqual(ask("0.10,0.11"), [true, "0.11", undefined]);
+  assert.deepEqual(ask("0.11"), [true, "0.11", undefined]);
   assert.deepEqual(ask("0.10"), [true, "0.10", undefined]);
-  assert.deepEqual(ask("0.9"), [true, "0.9", undefined]);
-  assert.deepEqual(ask("0.8"), [false, "EVERSION", "0.9,0.10"]);
-  assert.deepEqual(ask(undefined), [false, "EVERSION", "0.9,0.10"]);
+  assert.deepEqual(ask("0.9"), [false, "EVERSION", "0.10,0.11"]);
+  assert.deepEqual(ask(undefined), [false, "EVERSION", "0.10,0.11"]);
 });
 
-test("a 0.9 session hears 0.9's events: no pointer event, no kind, no finger, no cut, and no gesture or wheel read from data-on", () => {
-  const html = `<b id=b data-on="click drag gesture wheel">b</b>`;
+test("a 0.10 session hears 0.10's events: nothing paced, no move, no points, no steps on a click; a=ready is EINVAL and ack is ignored", () => {
+  const html = `<b id=b data-on="drag path click" data-steps="10 0">b</b><i id=m data-on=move>m</i>`;
   const run = (v: string) => {
-    const h = new Host();
-    h.write(encode([["a", "q"], ["n", 1], ["v", v]]) + doc("p", html) + place("p", { cols: 20, rows: 5, press: true }));
+    const h = new Host({ lenient: true });
+    h.write(encode([["a", "q"], ["n", 1], ["v", v]]) + doc("p", html) + place("p", { cols: 20, rows: 5, pace: true }));
+    h.setArea("p", "b", { c: 0, r: 0, w: 10, h: 1 });
     h.events();
-    h.click("p", "b");
-    const f = h.fingerDragStart("p", "b", 1, 0);
-    h.write(hotty.hide("p") + place("p", { cols: 20, rows: 5 }));
-    h.fingerDragEnd(f, "", 1, 0);
-    h.gestureStart("p", "b", 1, 0);
-    h.gestureEnd();
-    const terminal = h.wheel({ surface: "p", target: "b", x: 1.5, y: 0.5 }, 0, 18);
-    return [terminal, h.events().map((e) => `${e.kind} ${JSON.stringify(e.detail ?? null)}`)];
+    h.pointerMove({ surface: "p", target: "m", x: 12.5, y: 0.5 });
+    h.pointerMove({ surface: "p", target: "b", x: 0.5, y: 0.5 });
+    h.pointerDown({ surface: "p", target: "b", x: 0.5, y: 0.5 });
+    h.pointerMove({ surface: "p", target: "b", x: 4.5, y: 0.5, ms: 30 });
+    h.pointerMove({ surface: "p", target: "b", x: 6.5, y: 0.5, ms: 50 });
+    h.write(hotty.ready("p", { n: 2 }) + hotty.setText("p", "b", "c", { n: 3, ack: 1 }));
+    h.pointerUp({ surface: "p", target: "b", x: 6.5, y: 0.5, ms: 60 });
+    h.pointerDown({ surface: "p", target: "b", x: 2.5, y: 0.5 });
+    h.pointerUp({ surface: "p", target: "b", x: 2.5, y: 0.5 });
+    const events = h.events().map((e) => `${e.kind} ${JSON.stringify(e.detail ?? null)}`);
+    const replies = h.replies().map((r) => `${r.get("re")} ${r.reply()!.code ?? "ok"}`);
+    return [h.paced("p"), events, replies];
   };
-  assert.deepEqual(run("0.9"), [true, ["press null", "click null", "press null", 'dragstart {"c":1,"r":0}', 'dragend {"c":1,"r":0}']]);
+  const area = '"area":{"c":0,"r":0,"w":10,"h":1}';
   assert.deepEqual(run("0.10"), [false, [
-    'pointer {"pointer":"mouse"}', 'press {"pointer":"mouse"}', 'click {"pointer":"mouse"}',
-    'pointer {"pointer":"touch"}', 'press {"pointer":"touch"}', 'dragstart {"c":1,"r":0,"finger":0,"pointer":"touch"}', 'dragend {"c":1,"r":0,"finger":0,"cut":true}',
-    'gesturestart {"c":1,"r":0,"fingers":2,"pointer":"touch"}', 'gestureend {"scale":1,"angle":0,"c":1,"r":0,"fingers":2}',
-    'pointer {"pointer":"mouse"}', 'wheel {"dx":0,"dy":18,"c":1,"r":0,"pointer":"mouse","precise":false}',
-  ]]);
+    'pointer {"pointer":"mouse"}', 'dragstart {"c":0,"r":0,"x":1,"pointer":"mouse"}',
+    'drag {"c":4,"r":0,"x":5}', 'drag {"c":6,"r":0,"x":7}', 'dragend {"c":6,"r":0,"x":7}', `click {${area},"pointer":"mouse"}`,
+    'dragstart {"c":2,"r":0,"x":3,"pointer":"mouse"}', 'dragend {"c":2,"r":0,"x":3}', `click {${area},"pointer":"mouse"}`,
+  ], ["q ok", "ready EINVAL", "delta ok"]]);
+  assert.deepEqual(run("0.11"), [true, [
+    'move {"c":12,"r":0,"pointer":"mouse"}', 'move {"out":true}',
+    'pointer {"pointer":"mouse"}', 'dragstart {"c":0,"r":0,"x":1,"pointer":"mouse"}',
+    // Held while the dragstart's round is out, merged, and sent before the dragend.
+    'drag {"c":6,"r":0,"x":7,"pts":[[5,0,30],[7,0,50]]}', 'dragend {"c":6,"r":0,"x":7,"pts":[[7,0,60]]}', `click {${area},"pointer":"mouse","x":7}`,
+    'dragstart {"c":2,"r":0,"x":3,"pointer":"mouse"}', 'dragend {"c":2,"r":0,"x":3,"pts":[[3,0,0]]}', `click {${area},"pointer":"mouse","x":3}`,
+  ], ["q ok", "ready ok", "delta ok"]]);
 });

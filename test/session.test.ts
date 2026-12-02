@@ -7,7 +7,7 @@ import assert from "node:assert/strict";
 import { doc, encode, res, SCROLL_VERTICAL, Scanner, setText } from "../src/index.ts";
 import { Link } from "../src/link.ts";
 import { pack } from "../src/msgpack.ts";
-import { Session, type SessionMessage, type Want } from "../src/session.ts";
+import { READY_WAIT, Session, type SessionMessage, type Want } from "../src/session.ts";
 import { Terminal } from "../src/terminal.ts";
 import { Host, type HostOptions } from "../src/test/index.ts";
 import { FakeClock, settle } from "./clock.ts";
@@ -603,6 +603,34 @@ describe("Session", () => {
     });
     assert.deepEqual(got, ["event pointer ", "event focus go", "event click go", "ack delta 7", "error ENOTARGET", "input k"]);
     assert.equal(h.surface("f")!.textOf("t"), "z");
+  });
+
+  test("a surface wanted with pace is placed with pace=1, and the Session answers its events: with the next frame, or on its own after READY_WAIT", async () => {
+    const { h, s, msgs, clock, frame } = await ready();
+    const doc = () => `<b id=d data-on=drag>d</b>`;
+    s.layout([card("a", 0, 0, { pace: true, doc })]);
+    frame();
+    assert.equal(h.paced("a"), true);
+    // Past the element, a drag goes at each new cell.
+    const at = (x: number) => ({ surface: "a", target: x < 1 ? "d" : "", x, y: 0.5 });
+    const drags = async () => {
+      await settle();
+      return msgs.splice(0).flatMap((m) => (m.kind === "event" && m.event.kind.startsWith("drag") ? [`${m.event.kind} ${m.event.drag()?.c}`] : []));
+    };
+    h.pointerDown(at(0.5));
+    h.pointerMove(at(2.5));
+    h.pointerMove(at(4.5));
+    assert.deepEqual(await drags(), ["dragstart 0"], "the drags wait for the answer");
+    frame();
+    assert.deepEqual(await drags(), ["drag 4"], "a frame with nothing else answers with a Ready, and the merged drag goes");
+    h.pointerMove(at(6.5));
+    assert.deepEqual(await drags(), []);
+    await clock.advance(READY_WAIT);
+    assert.deepEqual(await drags(), ["drag 6"], "with no frame, the Ready goes on its own");
+    s.layout([card("a", 0, 0, { doc })]);
+    frame();
+    assert.equal(h.paced("a"), false, "a want without pace turns it off");
+    assert.deepEqual(h.errors(), []);
   });
 
   test("ping: a pong once the terminal took the frame before it, or after 100 ms without one", async () => {
