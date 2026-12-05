@@ -56,7 +56,7 @@ function sent(h: Host): { replies: Reply[]; events: Event[] } {
 }
 
 // The host requirements supported by this runner (conformance/README.md).
-const implements_ = new Set(["hover", "count", "menu", "speaks-0.10", "menu-key"]);
+const implements_ = new Set(["hover", "count", "menu", "speaks-0.11", "menu-key"]);
 const requires = (v: Any): string[] => [v.requires ?? []].flat();
 
 // The events a step made, against the step's: kind, surface, target (null:
@@ -79,6 +79,20 @@ function checkEvents(h: Host, at: string, got: Event[], want: Any[]) {
       expect = { ...expect };
       if (expect.dx instanceof Float) expect.dx = new Float(expect.dx.value * cell.w);
       if (expect.dy instanceof Float) expect.dy = new Float(expect.dy.value * cell.h);
+    }
+    // Where and how fast: null is none, and one the vector leaves out is
+    // not checked (conformance/README.md).
+    if (expect) {
+      expect = { ...expect };
+      for (const k of ["translation", "velocity", "origin", "offset"]) {
+        if (k in expect && expect[k] !== null) {
+          if (Array.isArray(expect[k]) && k !== "velocity") expect[k] = expect[k].map((v: Any, a: number) => new Float(num(v) * (a === 0 ? cell.w : cell.h)));
+          continue;
+        }
+        if (k in expect) assert.equal(detail?.[k], undefined, `${at}: event ${j} has ${k}`);
+        delete expect[k];
+        delete detail?.[k];
+      }
     }
     if (detail && expect) {
       for (const [k, v] of Object.entries(expect)) {

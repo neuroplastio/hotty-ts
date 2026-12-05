@@ -257,9 +257,15 @@ export interface Gesture {
   /** The fingers' spread over their spread at the start: 2 for twice as far apart; 1 when the detail has none, as at the start. */
   scale: number;
   /** How far the fingers have turned since the start, in degrees, clockwise, counted on past a turn; 0 when the detail has none. */
-  angle: number;
+  rotation: number;
   /** How many fingers are down; a gestureend's counts the one that lifted. 0 when the detail has none. */
   fingers: number;
+}
+
+/** A pair of CSS pixels, across and down. */
+export interface Vec2 {
+  x: number;
+  y: number;
 }
 
 /** A wheel over an element with `wheel` in its data-on (SPEC §9.9). */
@@ -345,6 +351,8 @@ const POINTERS = new Set<string>(["click", "press", "contextmenu", "dragstart", 
 const STEPPED = new Set<string>(["click", "press", "auxclick", "contextmenu"]);
 // The kinds of a drag.
 const DRAGS = new Set<string>(["dragstart", "drag", "dragend"]);
+// The fields that are a Vec2: two floats.
+const PAIRS = ["translation", "velocity", "origin", "offset"];
 
 /**
  * What the user did in a surface (SPEC §9). Its detail is read by its kind
@@ -372,6 +380,7 @@ export class Event {
     // A point is three ints, and a pts holding anything else does not
     // decode (SDK.md §3.9).
     if (d && DRAGS.has(this.kind) && (d.pts as number[][] | undefined)?.some((p) => p.length !== 3)) d = undefined;
+    if (d && PAIRS.some((k) => d![k] !== undefined && (d![k] as number[]).length !== 2)) d = undefined;
     this.#d = d;
   }
 
@@ -471,7 +480,7 @@ export class Event {
     if (k !== "gesturestart" && k !== "gesture" && k !== "gestureend") return undefined;
     const d = (this.#d ?? {}) as Partial<Gesture>;
     if (d.c === undefined || d.r === undefined) return undefined;
-    const g: Gesture = { c: d.c, r: d.r, scale: d.scale ?? 1, angle: d.angle ?? 0, fingers: d.fingers ?? 0 };
+    const g: Gesture = { c: d.c, r: d.r, scale: d.scale ?? 1, rotation: d.rotation ?? (d as { angle?: number }).angle ?? 0, fingers: d.fingers ?? 0 };
     if (d.x !== undefined) g.x = d.x;
     if (d.y !== undefined) g.y = d.y;
     return g;
@@ -486,6 +495,47 @@ export class Event {
     if (d.x !== undefined) w.x = d.x;
     if (d.y !== undefined) w.y = d.y;
     return w;
+  }
+
+  /**
+   * How far, in CSS pixels: the pointer's from the press in a dragend, the
+   * gesture's centre's from its start in a gestureend, the wheel's moves in
+   * a wheelend, a coast's to where it stopped in a coastcancel (SPEC §9.1,
+   * §9.8, §9.11).
+   */
+  translation(): Vec2 | undefined {
+    const k = this.kind;
+    return k === "dragend" || k === "gestureend" || k === "wheelend" || k === "coastcancel" ? this.#pair("translation") : undefined;
+  }
+
+  /** How fast the pointer moved when a drag was let go, in CSS pixels per millisecond (SPEC §9.1): a dragend's. */
+  velocity(): Vec2 | undefined {
+    return this.kind === "dragend" ? this.#pair("velocity") : undefined;
+  }
+
+  /** Where a gesture's centre was at its start, from the top left of the element's border box (SPEC §9.8): a gestureend's. */
+  origin(): Vec2 | undefined {
+    return this.kind === "gestureend" ? this.#pair("origin") : undefined;
+  }
+
+  /** The pointer in the element the wheel moves, from the top left of its border box (SPEC §9.11): a wheel's. */
+  offset(): Vec2 | undefined {
+    return this.kind === "wheel" ? this.#pair("offset") : undefined;
+  }
+
+  /**
+   * Where a release settles, or where a dragged element is aimed, as the
+   * document wrote it (SPEC §9.11): a dragend's, a gestureend's, a
+   * wheelend's or an aim's. Empty where the detail has none.
+   */
+  to(): string {
+    const k = this.kind;
+    return k === "dragend" || k === "gestureend" || k === "wheelend" || k === "aim" ? ((this.#d?.to as string | undefined) ?? "") : "";
+  }
+
+  #pair(field: string): Vec2 | undefined {
+    const v = this.#d?.[field] as number[] | undefined;
+    return v === undefined ? undefined : { x: v[0]!, y: v[1]! };
   }
 
   /**
@@ -676,7 +726,7 @@ const isEmpty = (v: unknown): boolean => {
  * the SDK does not know is in raw.
  */
 export class Caps {
-  /** The protocol version the host answers in (SPEC §4): "0.10" or "0.11", for a host this SDK uses (VERSIONS). */
+  /** The protocol version the host answers in (SPEC §4): "0.11" or "0.12", for a host this SDK uses (VERSIONS). */
   readonly v: string | undefined;
   /** A cell's size in CSS pixels (SPEC §5.3); undefined when the host did not say. */
   readonly cellCss: { w: number; h: number } | undefined;

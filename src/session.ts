@@ -103,7 +103,7 @@ export interface Want {
    * backlog. The Session answers for the program. A drag merged so says
    * where the pointer is now, and one of an element with path in its
    * data-on keeps every point (Drag.points, SPEC §9.1). Like press, it
-   * belongs to the surface. A 0.10 host ignores it.
+   * belongs to the surface.
    */
   pace?: boolean;
   /**

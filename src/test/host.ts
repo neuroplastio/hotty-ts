@@ -216,6 +216,7 @@ interface Drag {
   t: string; // the element under the pointer, as last reported
   c: number;
   r: number; // the cell under the pointer, as last reported
+  from: [number, number]; // the cell where it began
   n: [number, number]; // the element's data-steps when the drag began: none is 0
   x: number;
   y: number; // the step as last reported, along each counted axis
@@ -247,7 +248,7 @@ interface Held {
 }
 
 // The kinds a paced surface holds while its round is out (SPEC §9.10).
-const HELD = new Set(["drag", "move", "wheel", "gesture", "hover", "caret", "view", "fit", "input"]);
+const HELD = new Set(["drag", "move", "wheel", "gesture", "hover", "caret", "view", "fit", "input", "aim"]);
 
 // Whether next merges into h, the newest held for its finger (SPEC §9.10):
 // of the same kind and element (for hover, any element) with the same
@@ -287,13 +288,14 @@ function merge(h: Held, next: Held) {
 // A gesture in progress (SPEC §9.8): two fingers, or a touchpad's pinch, on
 // an element with gesture in its data-on.
 interface Gesture {
+  from: [number, number]; // the centre's cell at the start
   s: Surface;
   t: string; // the element's id
   n: [number, number]; // its data-steps: none is 0
   pointer: string;
   fingers: number;
   scale: number;
-  angle: number;
+  rotation: number;
   c: number;
   r: number;
   x: number;
@@ -327,7 +329,7 @@ export interface GestureMove {
   /** The fingers' spread over their spread at the start. */
   scale?: number;
   /** The turn since the start, in degrees, clockwise, counted on past a turn. */
-  angle?: number;
+  rotation?: number;
   /** The surface's cell under the centre. */
   c?: number;
   r?: number;
@@ -388,7 +390,7 @@ function estimateRows(s: Surface, cols: number): number {
  * each screen, and checks them as a host does (touchAreas, SPEC §9.6); no
  * finger reaches them.
  *
- * It speaks 0.10 and 0.11, in the version the query shares (0.11 without
+ * It speaks 0.11 and 0.12, in the version the query shares (0.12 without
  * one). In a 0.11 session a surface placed with pace=1 has its frequent
  * events paced by the program's answers, with one round out at a time
  * (SPEC §9.10): what it holds goes when a command's ack covers the round,
@@ -771,10 +773,10 @@ export class Host implements AsyncIterable<Uint8Array> {
   #command(m: Message) {
     const a = m.get("a") ?? "";
     this.#faultOp = -1;
-    // In a 0.11 session an ack that is no whole number up to 2^53 − 1 is
+    // An ack that is no whole number up to 2^53 − 1 is
     // EINVAL, and the command is not applied; a good one answers rounds
     // whether the command succeeds or fails (SPEC §9.10).
-    const badAck = this.#v11() && m.get("ack") !== undefined && ackOf(m) === undefined;
+    const badAck = m.get("ack") !== undefined && ackOf(m) === undefined;
     if (!badAck) this.#answer(m);
     const { code, detail, extra } = badAck ? { code: "EINVAL", detail: "bad ack", extra: [] as [string, string][] } : this.#do(a, m);
     if (code === "EINVAL") this.#protocol(`${a} refused: EINVAL (${detail}): ${ctlString(m)}`);
@@ -825,7 +827,6 @@ export class Host implements AsyncIterable<Uint8Array> {
   // last heard answers the round it covers, one past the events sent all
   // of them, and what is held goes as the next round.
   #answer(m: Message) {
-    if (!this.#v11()) return;
     const n = ackOf(m);
     const s = this.#surfaces.get(m.get("s") ?? "");
     const p = s && this.#pacing.get(s);
@@ -953,7 +954,7 @@ export class Host implements AsyncIterable<Uint8Array> {
         return ok;
       }
     }
-    if (a === "ready" && this.#v11()) {
+    if (a === "ready") {
       // It answers by its ack, taken before (#answer), and changes nothing;
       // with no s it answers the terminal's stream, which this host does
       // not pace (SPEC §9.10).
@@ -1234,8 +1235,7 @@ export class Host implements AsyncIterable<Uint8Array> {
     if (z === undefined) return err("z out of range");
     s.placed = true;
     const flag = (k: string): boolean | undefined => (m.get(k) === "1" ? true : m.get(k) === "0" ? false : undefined);
-    // pace is 0.11's: a 0.10 session does not know it, and ignores it.
-    const pace = this.#v11() ? flag("pace") : undefined;
+    const pace = flag("pace");
     s.placement = { cols: c, rows: r, z, press: flag("p"), fit: flag("f"), hover: flag("v"), pace, keepCursor: m.get("C") === "1" };
     // p, f and v belong to the surface: a placement without one leaves it as
     // it was (SPEC §5.2).
@@ -1426,23 +1426,12 @@ export class Host implements AsyncIterable<Uint8Array> {
     return this.caps.has(feature);
   }
 
-  // Whether the session is 0.11's: it paces, its data-on reads move and
-  // path, and a pointer's press, click, contextmenu and auxclick carry
-  // their steps. A 0.10 session's are 0.10's (SPEC §15; HOST.md §5).
-  #v11(): boolean {
-    return this.#caps.v !== "0.10";
-  }
-
-  // A word of data-on as the session reads it: move and path are 0.11's.
-  #listens(word: string): (n: El) => boolean {
-    return (word === "move" || word === "path") && !this.#v11() ? () => false : listens(word);
-  }
 
   // The pointer's step in el, for an element with data-steps, as a press,
-  // a click, a contextmenu and an auxclick carry it in a 0.11 session
+  // a click, a contextmenu and an auxclick carry it
   // (SPEC §9); none where the test gives no pointer.
   #stepsAt(s: Surface, el: El | undefined, hit: PointerHit | undefined): { x?: number; y?: number } {
-    if (!hit || !el || !this.#v11()) return {};
+    if (!hit || !el) return {};
     const n = steps(el);
     if (n[0] === 0 && n[1] === 0) return {};
     const [x, y] = clampSteps(n, ...this.#pointerSteps(s, el, hit));
@@ -2157,7 +2146,7 @@ export class Host implements AsyncIterable<Uint8Array> {
   // has an id; leaving that element sends out. A touch moves no pointer.
   #pointerMoveEvent(hit: PointerHit, keys: readonly string[]) {
     const s = this.#kind === POINTER_TOUCH ? undefined : this.#pointerSurface(hit);
-    const on = s && this.#hears("hover") ? closest(this.#pointerElement(s, hit), this.#listens("move")) : undefined;
+    const on = s && this.#hears("hover") ? closest(this.#pointerElement(s, hit), listens("move")) : undefined;
     const t = attr(on, "id") ?? "";
     if (this.#moving && (this.#moving.s !== s || this.#moving.t !== t)) this.#moveOut();
     if (!s || !on || t === "") return;
@@ -2216,7 +2205,7 @@ export class Host implements AsyncIterable<Uint8Array> {
     const g = this.#gesture;
     if (g?.s === s) {
       this.#gesture = undefined;
-      if (report) this.#event(s, EVENT_GESTURE_END, g.t, gestureDetail(g));
+      if (report) this.#event(s, EVENT_GESTURE_END, g.t, gestureDetail(g, this.#caps.v));
     }
   }
 
@@ -2278,8 +2267,8 @@ export class Host implements AsyncIterable<Uint8Array> {
     const n = steps(el);
     const [x, y] = clampSteps(n, ...at);
     // path is read in a 0.11 session, on an element that counts steps.
-    const precise = this.#listens("path")(el) && (n[0] > 0 || n[1] > 0);
-    const d: Drag = { s, button, pointer: kind, start: el, id, t: id, c, r, n, x, y, tn: [0, 0], tx: 0, ty: 0, precise, pts: [], pressure: [], ms: 0 };
+    const precise = listens("path")(el) && (n[0] > 0 || n[1] > 0);
+    const d: Drag = { s, button, pointer: kind, start: el, id, t: id, c, r, from: [c, r], n, x, y, tn: [0, 0], tx: 0, ty: 0, precise, pts: [], pressure: [], ms: 0 };
     if (finger === undefined) this.#drag = d;
     else {
       d.finger = finger;
@@ -2370,7 +2359,7 @@ export class Host implements AsyncIterable<Uint8Array> {
     [d.tx, d.ty] = clampSteps(d.tn, tx, ty);
     if (d.finger === undefined) this.#drag = undefined;
     else this.#fingers.set(d.finger, undefined);
-    this.#event(d.s, "dragend", t, this.#dragDetail(d, c, r, keys));
+    this.#event(d.s, "dragend", t, { ...this.#dragDetail(d, c, r, keys), ...this.#travel(d.from, c, r) });
     if (activate && d.button === BUTTON_PRIMARY && own === d.id && reportsClick(d.start)) {
       const v = attr(d.start, "value");
       const m = modBits(keys);
@@ -2412,7 +2401,7 @@ export class Host implements AsyncIterable<Uint8Array> {
   // the pointer was on, no step in t, and cut.
   #cutDrag(d: Drag) {
     d.tn = [0, 0];
-    this.#event(d.s, "dragend", "", { ...this.#dragDetail(d, d.c, d.r, []), cut: true });
+    this.#event(d.s, "dragend", "", { ...this.#dragDetail(d, d.c, d.r, []), ...this.#travel(d.from, d.c, d.r), cut: true });
   }
 
   // Adds a point to a precise drag (SPEC §9.1): its step, and the time
@@ -2430,6 +2419,15 @@ export class Host implements AsyncIterable<Uint8Array> {
   // out when none is), the step along each axis the element counts, and t,
   // a touch's finger, and a precise drag's points since its last event,
   // which it takes.
+  // Where a drag or a gesture's centre went, and a drag's speed, in a 0.12
+  // session (SPEC §9.1, §9.8): from the cells, as this host lays nothing
+  // out, so a drag is always let go held still.
+  #travel(from: [number, number], c: number, r: number, speed = true): Record<string, unknown> {
+    if (this.#caps.v === "0.11") return {};
+    const cell = new Caps(this.#caps).cellCss ?? { w: 0, h: 0 };
+    return { translation: [(c - from[0]) * cell.w, (r - from[1]) * cell.h], ...(speed ? { velocity: [0, 0] } : {}) };
+  }
+
   #dragDetail(d: Drag, c: number, r: number, keys: readonly string[]): Record<string, unknown> {
     const detail: Record<string, unknown> = { c, r };
     const mods = modBits(keys);
@@ -2540,7 +2538,7 @@ export class Host implements AsyncIterable<Uint8Array> {
     if (this.#gesture) throw new HostError("gesturing", "a gesture is already in progress");
     const kind = options.touchpad ? POINTER_MOUSE : POINTER_TOUCH;
     this.#input(kind);
-    const on = closest(el, this.#listens("gesture"));
+    const on = closest(el, listens("gesture"));
     const t = attr(on, "id") ?? "";
     if (!on || t === "") return;
     if (!options.touchpad) {
@@ -2552,10 +2550,10 @@ export class Host implements AsyncIterable<Uint8Array> {
     }
     const n = steps(on);
     const [x, y] = clampSteps(n, options.x ?? 0, options.y ?? 0);
-    const g: Gesture = { s, t, n, pointer: kind, fingers: options.fingers ?? 2, scale: 1, angle: 0, c, r, x, y };
+    const g: Gesture = { s, t, n, pointer: kind, fingers: options.fingers ?? 2, scale: 1, rotation: 0, from: [c, r], c, r, x, y };
     this.#gesture = g;
     const mods = modBits(options.keys ?? []);
-    const { scale: _s, angle: _a, ...where } = gestureDetail(g);
+    const { scale: _s, rotation: _a, angle: _b, ...where } = gestureDetail(g, this.#caps.v);
     this.#event(s, EVENT_GESTURE_START, t, { ...where, ...(mods === 0 ? {} : { mods }), pointer: kind });
   }
 
@@ -2569,7 +2567,7 @@ export class Host implements AsyncIterable<Uint8Array> {
     const g = this.#gesture;
     if (!g) return;
     updateGesture(g, move);
-    this.#event(g.s, EVENT_GESTURE, g.t, gestureDetail(g));
+    this.#event(g.s, EVENT_GESTURE, g.t, gestureDetail(g, this.#caps.v));
   }
 
   /**
@@ -2582,7 +2580,7 @@ export class Host implements AsyncIterable<Uint8Array> {
     if (!g) return;
     this.#gesture = undefined;
     updateGesture(g, move);
-    this.#event(g.s, EVENT_GESTURE_END, g.t, gestureDetail(g));
+    this.#event(g.s, EVENT_GESTURE_END, g.t, { ...gestureDetail(g, this.#caps.v), ...this.#travel(g.from, g.c, g.r, false) });
   }
 
   /** Whether a gesture is in progress. */
@@ -2609,7 +2607,7 @@ export class Host implements AsyncIterable<Uint8Array> {
     this.#input(POINTER_MOUSE);
     const s = this.#pointerSurface(hit);
     if (!s) return true;
-    const on = closest(this.#pointerElement(s, hit), this.#listens("wheel"));
+    const on = closest(this.#pointerElement(s, hit), listens("wheel"));
     if (!on) return true;
     const t = attr(on, "id") ?? "";
     if (t === "") return false;
@@ -2947,10 +2945,11 @@ function modBits(keys: readonly string[]): number {
 // A gesture's and a gestureend's detail: the transform since the start, the
 // centre's cell, its step along each axis the element counts, and the
 // fingers (SPEC §9.8).
-function gestureDetail(g: Gesture): Record<string, unknown> {
+function gestureDetail(g: Gesture, version: string | undefined): Record<string, unknown> {
   return {
     scale: g.scale,
-    angle: g.angle,
+    // 0.11's name for the turn is angle.
+    [version === "0.11" ? "angle" : "rotation"]: g.rotation,
     c: g.c,
     r: g.r,
     ...(g.n[0] > 0 ? { x: g.x } : {}),
@@ -2961,7 +2960,7 @@ function gestureDetail(g: Gesture): Record<string, unknown> {
 
 function updateGesture(g: Gesture, m: GestureMove) {
   g.scale = m.scale ?? g.scale;
-  g.angle = m.angle ?? g.angle;
+  g.rotation = m.rotation ?? g.rotation;
   g.c = m.c ?? g.c;
   g.r = m.r ?? g.r;
   g.fingers = m.fingers ?? g.fingers;

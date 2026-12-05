@@ -227,7 +227,7 @@ export class Link {
    * over since the last command to it, and for the terminal's stream after
    * an edit with pace. A program that sends nothing after what it read
    * calls it, or the host holds what it paces. It sends nothing when
-   * nothing is owed, and in a 0.10 session.
+   * nothing is owed, and in a session older than 0.11.
    */
   ready(): void {
     const r = this.acks.ready();

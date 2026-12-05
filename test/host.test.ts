@@ -206,14 +206,14 @@ describe("Host bodies", () => {
     h.write(query(1) + focus("nope", "", { n: 2 }));
     const [q, err] = h.replies();
     const body = typed(q!.payload);
-    assert.equal(body.v, "0.11");
+    assert.equal(body.v, "0.12");
     assert.deepEqual(body.scale, new Float(2));
     assert.deepEqual(body.cellcss, { w: new Float(4.5), h: new Float(9) });
     assert.deepEqual(body.features, ["hover", "count", "menu"]);
     assert.deepEqual(body.later, [1, new Float(0.5)]);
     assert.ok(!("host" in body));
     const caps = q!.reply()!.caps()!;
-    assert.deepEqual([caps.v, caps.scale, caps.cellCss, caps.raw.later], ["0.11", 2, { w: 4.5, h: 9 }, [1, 0.5]]);
+    assert.deepEqual([caps.v, caps.scale, caps.cellCss, caps.raw.later], ["0.12", 2, { w: 4.5, h: 9 }, [1, 0.5]]);
     assert.deepEqual([caps.has("menu"), caps.has("passthrough")], [true, false]);
     assert.deepEqual(typed(err!.payload), { code: "ENOENT", detail: "no surface nope" });
     assert.deepEqual([err!.reply()!.code, err!.reply()!.detail], ["ENOENT", "no surface nope"]);
@@ -404,7 +404,7 @@ describe("Host keys", () => {
     old.becomeHost();
     assert.deepEqual(
       old.replies().map((r) => [r.get("a"), r.get("n"), r.reply()!.code, r.reply()!.detail]),
-      [["err", "7", "EVERSION", "0.10,0.11"]],
+      [["err", "7", "EVERSION", "0.11,0.12"]],
       "answered as any query: one that lists no version is EVERSION",
     );
     const h = new Host({ text: true });
@@ -571,7 +571,7 @@ describe("Host drags with steps", () => {
       'ev drag t= {"c":2,"r":2,"x":5}',
       'ev drag t= {"c":9,"r":2,"x":20}',
       'ev drag t=other {"c":5,"r":3,"x":20}',
-      'ev dragend t= {"c":-4,"r":3,"x":0}',
+      'ev dragend t= {"c":-4,"r":3,"x":0,"translation":[-36,54],"velocity":[0,0]}',
     ]);
     // Only the axes an element counts; a value that is not one or two whole
     // numbers up to 2^53 − 1 counts none.
@@ -585,13 +585,13 @@ describe("Host drags with steps", () => {
     h.dragEnd("big", 0, 3);
     assert.deepEqual(sent(h), [
       'ev dragstart t=pad {"c":0,"r":1,"y":2,"pointer":"mouse"}',
-      'ev dragend t=pad {"c":0,"r":1,"y":3}',
+      'ev dragend t=pad {"c":0,"r":1,"y":3,"translation":[0,0],"velocity":[0,0]}',
       'ev dragstart t=bad {"c":0,"r":2,"pointer":"mouse"}',
-      'ev dragend t=bad {"c":0,"r":2}',
+      'ev dragend t=bad {"c":0,"r":2,"translation":[0,0],"velocity":[0,0]}',
       `ev dragstart t=max {"c":0,"r":3,"x":1,"y":${2 ** 40},"pointer":"mouse"}`,
-      `ev dragend t=max {"c":0,"r":3,"x":1,"y":${2 ** 40}}`,
+      `ev dragend t=max {"c":0,"r":3,"x":1,"y":${2 ** 40},"translation":[0,0],"velocity":[0,0]}`,
       'ev dragstart t=big {"c":0,"r":3,"pointer":"mouse"}',
-      'ev dragend t=big {"c":0,"r":3}',
+      'ev dragend t=big {"c":0,"r":3,"translation":[0,0],"velocity":[0,0]}',
     ]);
     const steps = h.events().filter((e) => e.kind.startsWith("drag")).map((e) => [e.drag()?.x, e.drag()?.y]);
     assert.deepEqual(steps.slice(0, 2), [[3, undefined], [5, undefined]], "Event.drag() reads the steps");
@@ -620,7 +620,7 @@ describe("Host drops", () => {
       'ev drag t=col {"c":1,"r":2,"tx":0,"ty":0}',
       'ev drag t=col {"c":2,"r":3,"tx":1,"ty":1}',
       'ev drag t=col {"c":4,"r":4,"tx":3,"ty":2}',
-      'ev dragend t=col {"c":4,"r":4,"tx":3,"ty":2}',
+      'ev dragend t=col {"c":4,"r":4,"tx":3,"ty":2,"translation":[27,72],"velocity":[0,0]}',
     ]);
     const steps = h.events().filter((e) => e.kind.startsWith("drag")).map((e) => [e.drag()?.tx, e.drag()?.ty]);
     assert.deepEqual(steps.slice(1, 3), [[undefined, undefined], [0, 0]], "Event.drag() reads tx and ty");
@@ -628,7 +628,7 @@ describe("Host drops", () => {
     assert.throws(() => h.dragStart("s", "ada", 1, 1), /no element with an id opts in/);
     h.dragStart("s", "pin", 1, 5);
     h.dragEnd("pin", 1, 5);
-    assert.deepEqual(sent(h), ['ev dragstart t=row {"c":1,"r":5,"pointer":"mouse"}', 'ev dragend t=pin {"c":1,"r":5}', 'ev click t=row {"pointer":"mouse"}']);
+    assert.deepEqual(sent(h), ['ev dragstart t=row {"c":1,"r":5,"pointer":"mouse"}', 'ev dragend t=pin {"c":1,"r":5,"translation":[0,0],"velocity":[0,0]}', 'ev click t=row {"pointer":"mouse"}']);
 
     // A t that only opts in to drags has no steps in it.
     h.dragStart("s", "card", 1, 0);
@@ -637,7 +637,7 @@ describe("Host drops", () => {
     assert.deepEqual(sent(h), [
       'ev dragstart t=card {"c":1,"r":0,"pointer":"mouse"}',
       'ev drag t=knob {"c":1,"r":6}',
-      'ev dragend t=knob {"c":1,"r":6}',
+      'ev dragend t=knob {"c":1,"r":6,"translation":[0,108],"velocity":[0,0]}',
     ]);
   });
 });
@@ -1064,8 +1064,8 @@ test("focus does not restore a field disabled after blur", () => {
   }
 });
 
-test("Alt-primary returns the keyboard in 0.10 and 0.11", () => {
-  for (const version of ["0.10", "0.11"]) {
+test("Alt-primary returns the keyboard in 0.11 and 0.12", () => {
+  for (const version of ["0.11", "0.12"]) {
     const { h, s } = surface("<input id=f><b id=b>b</b>");
     h.write(encode([["a", "q"], ["v", version]]) + place("s", { cols: 20, rows: 2, press: true }) + focus("s", "f"));
     h.press("s", "b", ["alt"]);
@@ -1120,7 +1120,7 @@ describe("Host fingers, gestures and the wheel (SPEC §9.1, §9.8, §9.9)", () =
       'ev press t=fb {"pointer":"touch"}',
       'ev dragstart t=fb {"c":5,"r":1,"y":3,"finger":1,"pointer":"touch"}',
       'ev drag t=fb {"c":5,"r":2,"y":6,"finger":1}',
-      'ev dragend t=fa {"c":1,"r":0,"finger":0}',
+      'ev dragend t=fa {"c":1,"r":0,"finger":0,"translation":[0,0],"velocity":[0,0]}',
       'ev click t=fa {"pointer":"touch"}',
       'ev press t=fa {"pointer":"touch"}',
       'ev dragstart t=fa {"c":2,"r":0,"finger":0,"pointer":"touch"}',
@@ -1133,7 +1133,7 @@ describe("Host fingers, gestures and the wheel (SPEC §9.1, §9.8, §9.9)", () =
     const h = make();
     const f = h.fingerDragStart("s", "fa", 1, 0);
     h.gestureStart("s", "pin", 6, 2, { x: 3, y: 9, keys: ["ctrl"] });
-    h.gestureMove({ scale: 1.5, angle: -22.5, c: 7, fingers: 3, x: 4 });
+    h.gestureMove({ scale: 1.5, rotation: -22.5, c: 7, fingers: 3, x: 4 });
     h.fingerDragMove(f, "fa", 9, 9); // its drag was cut: nothing
     h.gestureEnd({ scale: 2, fingers: 2 });
     assert.equal(h.gesturing, false);
@@ -1141,19 +1141,19 @@ describe("Host fingers, gestures and the wheel (SPEC §9.1, §9.8, §9.9)", () =
     h.write(hide("s"));
     const got = sent(h);
     assert.deepEqual(got.slice(3), [
-      'ev dragend t= {"c":1,"r":0,"finger":0,"cut":true}',
+      'ev dragend t= {"c":1,"r":0,"finger":0,"translation":[0,0],"velocity":[0,0],"cut":true}',
       'ev gesturestart t=map {"c":6,"r":2,"x":3,"y":4,"fingers":2,"mods":4,"pointer":"touch"}',
-      'ev gesture t=map {"scale":1.5,"angle":-22.5,"c":7,"r":2,"x":4,"y":4,"fingers":3}',
-      'ev gestureend t=map {"scale":2,"angle":-22.5,"c":7,"r":2,"x":4,"y":4,"fingers":2}',
+      'ev gesture t=map {"scale":1.5,"rotation":-22.5,"c":7,"r":2,"x":4,"y":4,"fingers":3}',
+      'ev gestureend t=map {"scale":2,"rotation":-22.5,"c":7,"r":2,"x":4,"y":4,"fingers":2,"translation":[9,0]}',
       'ev pointer t= {"pointer":"mouse"}',
       'ev gesturestart t=map {"c":1,"r":1,"x":0,"y":0,"fingers":2,"pointer":"mouse"}',
-      'ev gestureend t=map {"scale":1,"angle":0,"c":1,"r":1,"x":0,"y":0,"fingers":2}',
+      'ev gestureend t=map {"scale":1,"rotation":0,"c":1,"r":1,"x":0,"y":0,"fingers":2}',
     ]);
     const end = h.events().filter((e) => e.kind === "gestureend")[0]!;
-    assert.deepEqual(end.gesture(), { c: 7, r: 2, x: 4, y: 4, scale: 2, angle: -22.5, fingers: 2 });
+    assert.deepEqual(end.gesture(), { c: 7, r: 2, x: 4, y: 4, scale: 2, rotation: -22.5, fingers: 2 });
     const body = unpack(h.events().find((e) => e.kind === "gesturestart")!.message.payload, { floats: true });
     assert.deepEqual(unpack(h.events().find((e) => e.kind === "gestureend")!.message.payload, { floats: true }), {
-      scale: new Float(2), angle: new Float(-22.5), c: 7, r: 2, x: 4, y: 4, fingers: 2,
+      scale: new Float(2), rotation: new Float(-22.5), c: 7, r: 2, x: 4, y: 4, fingers: 2, translation: [new Float(9), new Float(0)],
     });
     assert.ok(!("scale" in (body as object)));
   });
@@ -1219,7 +1219,7 @@ describe("Host pacing and precise drags (SPEC §9.1, §9.10)", () => {
     assert.deepEqual(d.map(([k]) => k), ["dragstart", "drag", "drag", "dragend"]);
     assert.deepEqual(d[1]![1], { c: 2, r: 0, x: 3, y: 1, pts: [[3, 1, 8]], pressure: [new Float(1)] });
     assert.deepEqual(d[2]![1], { c: 4, r: 0, x: 5, y: 1, pts: [[5, 1, 16]], pressure: [new Float(0.5)] });
-    assert.deepEqual(d[3]![1], { c: 4, r: 0, x: 5, y: 1, pts: [[5, 1, 20]], pressure: [new Float(0.25)] });
+    assert.deepEqual(d[3]![1], { c: 4, r: 0, x: 5, y: 1, pts: [[5, 1, 20]], pressure: [new Float(0.25)], translation: [new Float(36), new Float(0)], velocity: [new Float(0), new Float(0)] });
   });
 
   test("a paced surface holds its drags while the dragstart's round is out, merges their points, and sends them at the ack that answers it", () => {

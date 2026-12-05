@@ -7,19 +7,19 @@ user does in them. It follows the hotty repository's SDK.md: the same two
 layers, names and defaults as the other SDKs, and every SDK section of the
 conformance vectors.
 
-It speaks hotty 0.11 and 0.10 (SPEC §15): a host's replies and events carry
+It speaks hotty 0.12 and 0.11 (SPEC §15): a host's replies and events carry
 msgpack bodies (SPEC §3.3), its query lists the versions it speaks
-(`a=q:n=1:v=0.10,0.11`, SPEC §4), and keys are named as myelin key names 0.1 names them (SPEC
+(`a=q:n=1:v=0.11,0.12`, SPEC §4), and keys are named as myelin key names 0.1 names them (SPEC
 §10.4): `ctrl+a`, `arrow_left`, `shift+g`, and `mod+s` in a binding. A
 terminal that speaks neither, a 0.9 one included, is no host to it,
-and the program draws in cells. Moving a program from 0.10 is CHANGES.md's
-"Upgrading from 0.10" in the hotty repository, and SDK.md's Appendix J.
+and the program draws in cells. Moving a program from 0.11 is CHANGES.md's
+"Upgrading from 0.11" in the hotty repository.
 
 ```
 npm install @neuroplastio/hotty
 ```
 
-The 0.11.x package line speaks hotty 0.11 and 0.10. This repository owns the patch number.
+The 0.12.x package line speaks hotty 0.12 and 0.11. This repository owns the patch number.
 
 ```ts
 import { NoTerminalError, Terminal } from "@neuroplastio/hotty/terminal";
@@ -201,7 +201,7 @@ with `link.acks.stamp(bytes)`. `Acks` is pure, for a relay or a program
 that keeps its own loop: `read(event)`, `stamp(text)`, `reset(surface)`,
 `resetStream()` and `ready()`. `ackOf(message)` reads a command's ack,
 and `withAck(control, n)` sets one, as a relay does for each hop. In a
-0.10 session nothing is paced, and nothing is stamped.
+session older than 0.11 nothing is paced, and nothing is stamped.
 
 Also new in 0.11: `data-on="move"` sends `move` while no button is held
 (`move()` is `{ c, r, x?, y?, out }`), a pointer's press, click,
@@ -275,7 +275,7 @@ nothing of them (SDK.md §4.8). What the program hears follows the input:
   whiteboard drops the stroke.
 - **Gestures.** `data-on="gesture"` makes two fingers, or a touchpad's
   pinch, a `gesturestart`, `gesture` and `gestureend` (`EVENT_GESTURE_START`,
-  …), whose `gesture()` is `{ c, r, x?, y?, scale, angle, fingers }`, the
+  …), whose `gesture()` is `{ c, r, x?, y?, scale, rotation, fingers }`, the
   whole transform since the start.
 - **The wheel.** `data-on="wheel"` takes the wheel over the element:
   `wheel()` is `{ dx, dy, c, r, x?, y?, precise }`, CSS pixels summed over a
@@ -283,8 +283,7 @@ nothing of them (SDK.md §4.8). What the program hears follows the input:
   a `precise` one.
 
 A whiteboard is `data-on="drag path move gesture wheel aux"` with
-`touch-action: none`, wanted with `pace: true`. A 0.10 host sends no
-`move` and no points: draw the stroke through the drags it sends.
+`touch-action: none`, wanted with `pace: true`.
 
 A map that pans and zooms, with `<div id=map data-on="drag gesture wheel"
 style="touch-action: none">`:
@@ -353,12 +352,20 @@ keepCursor })`.
   `contextmenu` exposes the pointer's cell through `c()` and `r()` when
   present. `finger()` is undefined where absent, `0` being the first
   finger; `cut()` is false where absent, and `pointer()` `""`.
-- **Versions.** `VERSION` is `"0.11"` and `VERSIONS` is `["0.10", "0.11"]`.
+- **Local feedback** (SPEC §9.11, `caps.has("feedback")`). On a paced
+  surface the host moves what is dragged, pinched or wheeled itself, until
+  the program answers. `translation()`, `velocity()`, `origin()` and
+  `offset()` are each a `{ x, y }` in CSS pixels, and `to()` is where a
+  release settled. Answer each `dragend`, `gestureend`, `wheelend` and
+  `coastcancel` with the delta that puts the element there, or with
+  `ready(surface)` to send it back.
+- **Versions.** `VERSION` is `"0.12"` and `VERSIONS` is `["0.11", "0.12"]`.
   The query advertises both, lowest first. Detection accepts either.
-  Read `caps.v` to tell the sessions apart: a 0.10 one paces nothing and
-  hears no move, no points and no steps on a click. `versionBefore(v, w)`
+  Read `caps.v` to tell the sessions apart: a 0.11 one has no `feedback`,
+  sends no `wheelend`, `coastcancel` or `aim`, and names a gesture's
+  `rotation` `angle`, which `gesture()` reads. `versionBefore(v, w)`
   compares two as numbers. `answerVersion(listed)` returns the
-  highest shared version, compared as numbers (0.11 after 0.10), or
+  highest shared version, compared as numbers (0.10 after 0.9), or
   `undefined` for `EVERSION`. The test host negotiates both versions and
   sends each session its version's events (HOST.md §5).
 - **Errors** are exceptions: `HottyError` (from `reply.err()`), and
@@ -411,7 +418,7 @@ hotty when one is at hand (`HOTTY_DIR`, by default `../../hotty/main`).
   declares every `requires`. Characters are grapheme clusters, from
   `Intl.Segmenter`, which Node and Bun both have (`graphemes`).
 - **Host section.** The runner checks all host vectors whose `requires`
-  it supports, including `speaks-0.10`, and its wheel steps; the touch and
+  it supports, including `speaks-0.11`, and its wheel steps; the touch and
   pinch vectors need a layout, and are skipped. Geometry fixtures supply pointer
   hits and measurements for placements that fit their contents.
   Use `Host.pointerDown`, `pointerMove` and `pointerUp` to test a held

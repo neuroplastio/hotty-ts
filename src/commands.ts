@@ -159,7 +159,7 @@ export interface QueryOptions {
 /**
  * Asks whether the terminal is a hotty host that speaks a version this SDK
  * does ({@link VERSIONS}), fenced by Primary Device Attributes (SPEC §4):
- * `a=q:n=<n>:v=0.10,0.11`, lowest first. A host
+ * `a=q:n=<n>:v=0.11,0.12`, lowest first. A host
  * replies to the query, numbered n, before the DA1 answer every terminal
  * sends: its capabilities, or EVERSION when it speaks no version the query
  * lists.
@@ -452,7 +452,7 @@ export function edit(names: readonly string[], opts?: EditOptions): string {
  * when it has read events and has nothing else to send there. Its
  * {@link ReplyOptions.ack} is the count it answers, which {@link Acks}
  * keeps and stamps. Never answered unless asked. Send it only in a 0.11
- * session: a 0.10 host answers it EINVAL.
+ * session.
  */
 export function ready(surface = "", opts?: ReplyOptions): string {
   let ctl = new Control([["a", "ready"]]);

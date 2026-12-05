@@ -114,7 +114,7 @@ export class Acks {
    * notes what the commands do to the counts: a placement's `pace`, and an
    * edit's, say what is paced; a Del of a surface, a Del of all and a full
    * reset forget the surfaces they remove, whose next Doc starts them from
-   * 0. In a 0.10 session it stamps nothing.
+   * 0. In a session older than 0.11 it stamps nothing.
    */
   stamp(data: string): string;
   stamp(data: Uint8Array): Uint8Array;
@@ -167,7 +167,7 @@ export class Acks {
    * The Ready commands due, stamped (SPEC §9.10): one for each paced
    * surface, and the stream where it is paced, whose count rose since the
    * last `ack` that went there. What a program that sends nothing after
-   * what it read writes; "" when none is due, and in a 0.10 session.
+   * what it read writes; "" when none is due, and in a session older than 0.11.
    */
   ready(): string {
     if (!this.#stamps()) return "";

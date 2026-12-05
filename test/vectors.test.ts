@@ -279,11 +279,18 @@ function eventView(e: hotty.Event) {
     finger: nul(e.finger()),
     cut: e.cut(),
     gesture: g ? { ...g, x: nul(g.x), y: nul(g.y) } : null,
+    translation: pair(e.translation()),
+    velocity: pair(e.velocity()),
+    origin: pair(e.origin()),
+    offset: pair(e.offset()),
+    to: e.to(),
     wheel: w ? { ...w, x: nul(w.x), y: nul(w.y) } : null,
     view: view ? { areas: view.areas, at_end: view.atEnd } : null,
     command: cmd ? { name: cmd.name, key: cmd.key, text: cmd.text ?? "", has_text: cmd.text !== undefined, times: cmd.times } : null,
   };
 }
+
+const pair = (v: hotty.Vec2 | undefined) => (v ? [v.x, v.y] : null);
 
 function capsView(c: hotty.Caps, want: Any) {
   return {

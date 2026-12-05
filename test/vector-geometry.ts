@@ -56,6 +56,7 @@ const boxes: Record<string, readonly Box[]> = {
   "42ac4fe7de3503d7": [["cv", 0, 0, 10, 2]],
   "6e066548ac7c4cee": [["a", 0, 0, 3, 1], ["b", 3, 0, 3, 1], ["mv", 10, 1, 5, 1]],
   "106ab7c050a04381": [["p", 0, 0, 10, 1]],
+  "64c45ce4fe643571": [["a", 0, 0, 3, 1]],
 };
 
 function element(surface: Surface, locator: string): Element {

@@ -37,7 +37,7 @@ const DRAG: Type = {
   pts: [["int"]],
   pressure: ["float"],
 };
-const GESTURE: Type = { c: "int", r: "int", x: "int", y: "int", fingers: "int", scale: "float", angle: "float" };
+const GESTURE: Type = { c: "int", r: "int", x: "int", y: "int", fingers: "int", scale: "float", rotation: "float", angle: "float" };
 
 /** Each kind's detail; a kind not here carries none a program reads. */
 export const DETAIL: ReadonlyMap<string, Type> = new Map([
@@ -52,11 +52,14 @@ export const DETAIL: ReadonlyMap<string, Type> = new Map([
   ["fit", { r: "int" }],
   ["dragstart", { ...DRAG, button: "int", pointer: "str" }],
   ["drag", DRAG],
-  ["dragend", { ...DRAG, cut: "bool" }],
+  ["dragend", { ...DRAG, cut: "bool", translation: ["float"], velocity: ["float"], to: "str" }],
   ["gesturestart", { ...GESTURE, mods: "int", pointer: "str" }],
   ["gesture", GESTURE],
-  ["gestureend", GESTURE],
-  ["wheel", { dx: "float", dy: "float", c: "int", r: "int", x: "int", y: "int", mods: "int", pointer: "str", precise: "bool" }],
+  ["gestureend", { ...GESTURE, translation: ["float"], origin: ["float"], to: "str" }],
+  ["wheel", { dx: "float", dy: "float", c: "int", r: "int", x: "int", y: "int", mods: "int", pointer: "str", precise: "bool", offset: ["float"] }],
+  ["wheelend", { translation: ["float"], to: "str" }],
+  ["coastcancel", { translation: ["float"] }],
+  ["aim", { to: "str" }],
   ["hover", { c: "int", r: "int", out: "bool" }],
   ["move", { c: "int", r: "int", x: "int", y: "int", mods: "int", pointer: "str", out: "bool" }],
   ["view", { in: { "*": AREA }, end: "bool" }],
