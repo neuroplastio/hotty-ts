@@ -178,7 +178,7 @@ done 300 ms later. A byte stream goes to `link.bytes(chunk)`.
 ## Pacing
 
 A surface that hears many events, a canvas that is drawn on, a map that
-is panned, is wanted with `pace: true`. In a 0.11 session the host then
+is panned, is wanted with `pace: true`. The host then
 holds its drags, moves, wheels, gestures, hovers, carets, views, fits and
 inputs while the program has not answered the events before them, and
 merges them, so the program never reads a backlog (SPEC §9.10). The SDK
@@ -200,13 +200,37 @@ An adapter that writes commands of its own, past the `Link`, stamps them
 with `link.acks.stamp(bytes)`. `Acks` is pure, for a relay or a program
 that keeps its own loop: `read(event)`, `stamp(text)`, `reset(surface)`,
 `resetStream()` and `ready()`. `ackOf(message)` reads a command's ack,
-and `withAck(control, n)` sets one, as a relay does for each hop. In a
-session older than 0.11 nothing is paced, and nothing is stamped.
+and `withAck(control, n)` sets one, as a relay does for each hop.
 
-Also new in 0.11: `data-on="move"` sends `move` while no button is held
+`data-on="move"` sends `move` while no button is held
 (`move()` is `{ c, r, x?, y?, out }`), a pointer's press, click,
 contextmenu and auxclick on an element with `data-steps` carry their step
 (`step()`), and a held key's repeated `command` carries `times`.
+
+## Local feedback
+
+On a paced surface a host with the feature `feedback`
+(`caps.has("feedback")`) shows drags, gestures, coasts and wheel moves
+itself until the program answers ([SPEC §9.11](https://github.com/neuroplastio/hotty/blob/main/SPEC.md#911-local-feedback)). A document opts in
+and styles what it shows:
+
+- `data-release` says where a drag's release settles, `data-zoom` bounds a
+  scale, `data-wheel="move"` has the wheel move the element, `data-ink`
+  draws a stroke under the pointer, and `data-view-margin` reports `view`
+  ahead of time.
+- The host writes `--hotty-translate-x`, `--hotty-translate-y`,
+  `--hotty-scale`, `--hotty-rotate`, `--hotty-origin-x` and
+  `--hotty-origin-y` on the element, with `data-hotty-moving` while it
+  moves and `aria-busy` while it waits.
+
+The program hears where it went. `translation()`, `velocity()`, `origin()`
+and `offset()` are each a `{ x, y }` in CSS pixels, and `to()` is where a
+release settles. `wheelend` (`EVENT_WHEEL_END`) is the wheel at rest,
+`coastcancel` (`EVENT_COAST_CANCEL`) a coast stopped short, and `aim`
+(`EVENT_AIM`, with `aim` in `data-on`) where a release would settle now.
+Answer each `dragend`, `gestureend`, `wheelend` and `coastcancel` with the
+delta that puts the element there, or with `ready(surface)` to send it
+back.
 
 ## Text fields in cells
 
@@ -352,17 +376,10 @@ keepCursor })`.
   `contextmenu` exposes the pointer's cell through `c()` and `r()` when
   present. `finger()` is undefined where absent, `0` being the first
   finger; `cut()` is false where absent, and `pointer()` `""`.
-- **Local feedback** (SPEC §9.11, `caps.has("feedback")`). On a paced
-  surface the host moves what is dragged, pinched or wheeled itself, until
-  the program answers. `translation()`, `velocity()`, `origin()` and
-  `offset()` are each a `{ x, y }` in CSS pixels, and `to()` is where a
-  release settled. Answer each `dragend`, `gestureend`, `wheelend` and
-  `coastcancel` with the delta that puts the element there, or with
-  `ready(surface)` to send it back.
 - **Versions.** `VERSION` is `"0.12"` and `VERSIONS` is `["0.11", "0.12"]`.
   The query advertises both, lowest first. Detection accepts either.
-  Read `caps.v` to tell the sessions apart: a 0.11 one has no `feedback`,
-  sends no `wheelend`, `coastcancel` or `aim`, and names a gesture's
+  Read `caps.v` to tell the sessions apart: a 0.11 one has no local
+  feedback, and names a gesture's
   `rotation` `angle`, which `gesture()` reads. `versionBefore(v, w)`
   compares two as numbers. `answerVersion(listed)` returns the
   highest shared version, compared as numbers (0.10 after 0.9), or
@@ -410,7 +427,7 @@ keepCursor })`.
 ## Conformance
 
 The vectors are the hotty repository's `conformance/vectors.json`, of
-version 0.11, copied to `test/testdata`, and checked against a checkout of
+version 0.12, copied to `test/testdata`, and checked against a checkout of
 hotty when one is at hand (`HOTTY_DIR`, by default `../../hotty/main`).
 
 - **SDK sections.** `wire`, `build`, `encode`, `decode`, `scan`, `detect`,
@@ -431,7 +448,7 @@ hotty when one is at hand (`HOTTY_DIR`, by default `../../hotty/main`).
   `gestureEnd` play a gesture of fingers or a touchpad, and `wheel` turns
   the wheel by CSS pixels. A `PointerHit`'s `ms` and `pressure` give a
   precise drag's points their time and a pen's pressure.
-  In a 0.11 session the host paces a surface placed with `pace=1` with one
+  The host paces a surface placed with `pace=1` with one
   round out at a time, and `Host.paced(surface)` says whether it does.
   The host keeps each control's `rev` and text selection, takes `a=field`
   and sends `caret`. Focus fixup keeps the keyboard on the surface and
