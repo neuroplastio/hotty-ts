@@ -108,6 +108,12 @@ function build(b: Any): string {
       return hotty.withdrawLate();
     case "doc":
       return hotty.doc(a.surface, a.html, { ...ro, detached: o.detached, scroll: o.scroll });
+    case "source":
+      return hotty.source(a.surface, a.stage, a.cols, a.rows, a.html, ro);
+    case "cells":
+      return hotty.cells(a.surface, ro);
+    case "motion":
+      return hotty.motion(a.surface, a.cols, a.rows, a.plan, ro);
     case "place":
       return hotty.place(a.surface, placement(a.placement), ro);
     case "place_at":
@@ -284,6 +290,9 @@ function eventView(e: hotty.Event) {
     origin: pair(e.origin()),
     offset: pair(e.offset()),
     to: e.to(),
+    travel: pair(e.travel()),
+    drop: nul(e.drop()),
+    camera: nul(e.camera()),
     wheel: w ? { ...w, x: nul(w.x), y: nul(w.y) } : null,
     view: view ? { areas: view.areas, at_end: view.atEnd } : null,
     command: cmd ? { name: cmd.name, key: cmd.key, text: cmd.text ?? "", has_text: cmd.text !== undefined, times: cmd.times } : null,
@@ -450,7 +459,7 @@ sections("detect", (v) => {
   if (v.caps === null) assert.equal(det.caps, undefined, "caps, want none");
   else if (v.caps) {
     assert.ok(det.caps, "no caps");
-    match({ v: nul(det.caps.v) }, v.caps, "caps");
+    match(capsView(det.caps, v.caps), v.caps, "caps");
   }
 });
 

@@ -7,19 +7,19 @@ user does in them. It follows the hotty repository's SDK.md: the same two
 layers, names and defaults as the other SDKs, and every SDK section of the
 conformance vectors.
 
-It speaks hotty 0.12 and 0.11 (SPEC §15): a host's replies and events carry
+It speaks hotty 0.13, 0.12 and 0.11 (SPEC §15): a host's replies and events carry
 msgpack bodies (SPEC §3.3), its query lists the versions it speaks
-(`a=q:n=1:v=0.11,0.12`, SPEC §4), and keys are named as myelin key names 0.1 names them (SPEC
+(`a=q:n=1:v=0.11,0.12,0.13`, SPEC §4), and keys are named as myelin key names 0.1 names them (SPEC
 §10.4): `ctrl+a`, `arrow_left`, `shift+g`, and `mod+s` in a binding. A
-terminal that speaks neither, a 0.9 one included, is no host to it,
-and the program draws in cells. Moving a program from 0.11 is CHANGES.md's
-"Upgrading from 0.11" in the hotty repository.
+terminal that speaks none of them, a 0.9 one included, is no host to it,
+and the program draws in cells. Moving a program from an earlier version is
+CHANGES.md's, in the hotty repository.
 
 ```
 npm install @neuroplastio/hotty
 ```
 
-The 0.12.x package line speaks hotty 0.12 and 0.11. This repository owns the patch number.
+The 0.13.x package line speaks hotty 0.13, 0.12 and 0.11. This repository owns the patch number.
 
 ```ts
 import { NoTerminalError, Terminal } from "@neuroplastio/hotty/terminal";
@@ -306,6 +306,12 @@ nothing of them (SDK.md §4.8). What the program hears follows the input:
   frame. Zoom on one that is not `precise` or holds `MOD_CTRL`, and pan on
   a `precise` one.
 
+In a 0.13 session, two attributes the host reads by itself on a paced
+surface (SPEC §9.11): `data-ink="variable"` makes the stroke `data-ink` draws
+wider under a pen's pressure, or where the pointer is slow, and `data-pan-gain="2"` beside `data-wheel="move"` pans
+twice as far as the touchpad says, with the `wheel` event's `dx` and `dy`
+already scaled.
+
 A whiteboard is `data-on="drag path move gesture wheel aux"` with
 `touch-action: none`, wanted with `pace: true`.
 
@@ -336,6 +342,40 @@ Relays use the wire readers and builders to route commands and events.
 SDK.md §4.5 covers relay behavior, including suppressing a wheel along
 a relayed document's scroll axis where the downstream terminal would
 convert it into keys.
+
+## Moving whole views
+
+With the features `motion` and `cells` (SPEC §5.6, §9.12), the host moves a
+full-screen program's views itself, under the user's hand, and tells the
+program once a move commits:
+
+```ts
+import { cells, doc, motion, place, source, type Plan } from "@neuroplastio/hotty";
+
+const plan: Plan = {
+  rev: 1,
+  views: [
+    { id: "pane", cells: "grid", src: "shell", hit: { left: "next" } }, // live cells at rest
+    { id: "card", src: "shell", r: [700, 20, 160, 96], hit: { tap: "next" } },
+  ],
+  routes: { next: { views: [{ id: "pane", src: "shell", r: [12, 20, 800, 480] }] } },
+};
+t.write(doc("scene", "<body></body>"));
+t.write(source("shell", "scene", 80, 24, "<body>…</body>")); // a document its views show
+t.write(cells("grid")); // a region of the terminal's own cells
+t.write("\x1b[H" + place("grid", { cols: 80, rows: 24, keepCursor: true }));
+t.write(motion("scene", 120, 36, plan)); // at the top left of the alternate screen
+
+// in onMessage, for m.kind === "event":
+if (m.event.kind === "motion" && m.event.rev() === plan.rev) {
+  go(m.event.target); // then send the next plan, with rev 2 and ack "next"
+}
+```
+
+A motion event has `rev()`, `travel()`, `drop()` and `camera()`, and a camera
+event, while the user pans or zooms a pose with a `camera`, `rev()` and
+`camera()`. The test host has neither feature: a program under test gets its
+fallback.
 
 ## Examples
 
@@ -376,14 +416,15 @@ keepCursor })`.
   `contextmenu` exposes the pointer's cell through `c()` and `r()` when
   present. `finger()` is undefined where absent, `0` being the first
   finger; `cut()` is false where absent, and `pointer()` `""`.
-- **Versions.** `VERSION` is `"0.12"` and `VERSIONS` is `["0.11", "0.12"]`.
-  The query advertises both, lowest first. Detection accepts either.
+- **Versions.** `VERSION` is `"0.13"` and `VERSIONS` is `["0.11", "0.12", "0.13"]`.
+  The query advertises them all, lowest first. Detection accepts any.
   Read `caps.v` to tell the sessions apart: a 0.11 one has no local
   feedback, and names a gesture's
-  `rotation` `angle`, which `gesture()` reads. `versionBefore(v, w)`
+  `rotation` `angle`, which `gesture()` reads, and only a 0.13 one has motion
+  stages, cells surfaces, variable ink and a pan's gain. `versionBefore(v, w)`
   compares two as numbers. `answerVersion(listed)` returns the
   highest shared version, compared as numbers (0.10 after 0.9), or
-  `undefined` for `EVERSION`. The test host negotiates both versions and
+  `undefined` for `EVERSION`. The test host negotiates every one of them and
   sends each session its version's events (HOST.md §5).
 - **Errors** are exceptions: `HottyError` (from `reply.err()`), and
   `NoAnswerError` when a request or a fence gets no answer in time, which

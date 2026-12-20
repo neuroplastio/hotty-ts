@@ -9,20 +9,21 @@ export const MAX_SIZE = 1000;
 /** The longest a surface name is (SPEC §3.5). */
 export const MAX_NAME = 64;
 /**
- * The newest protocol version this SDK speaks (SPEC §4): hotty 0.12. It speaks
- * 0.11 too ({@link VERSIONS}).
+ * The newest protocol version this SDK speaks (SPEC §4): hotty 0.13. It speaks
+ * 0.12 and 0.11 too ({@link VERSIONS}).
  */
-export const VERSION = "0.12";
+export const VERSION = "0.13";
 /**
  * Every protocol version this SDK speaks, lowest first (SPEC §4, §15). Its
- * query lists them (`v=0.11,0.12`), and a host's capabilities must
+ * query lists them (`v=0.11,0.12,0.13`), and a host's capabilities must
  * name one of them for the SDK to use the host: `caps.v` is the version the
- * session is in. A 0.11 host has no `feedback`, sends no wheelend,
+ * session is in. A host before 0.13 has no motion stages or cells surfaces
+ * ({@link motion}). A 0.11 host has no `feedback`, sends no wheelend,
  * coastcancel or aim, and names a gesture's rotation `angle`, which is read
  * as {@link Gesture.rotation} (SDK.md §3.8). Versions compare as numbers:
  * 0.10 is after 0.9.
  */
-export const VERSIONS: readonly string[] = ["0.11", "0.12"];
+export const VERSIONS: readonly string[] = ["0.11", "0.12", "0.13"];
 
 /**
  * Whether version v comes before w, each `major.minor` compared as numbers
@@ -88,6 +89,10 @@ export const EVENT_WHEEL_END = "wheelend";
 export const EVENT_COAST_CANCEL = "coastcancel";
 /** The event kind for where a dragged element's release would settle changing (SPEC §9.11). */
 export const EVENT_AIM = "aim";
+/** The event kind for an action a motion stage commits (SPEC §9.12). */
+export const EVENT_MOTION = "motion";
+/** The event kind for where the user has a motion stage's camera (SPEC §9.12). */
+export const EVENT_CAMERA = "camera";
 /** The terminal's event for another kind of pointer than the program last heard of (SPEC §9). */
 export const EVENT_POINTER = "pointer";
 /** The event kind for where the pointer is over an element with move in its data-on, with no button held (SPEC §9.4). */
@@ -143,6 +148,8 @@ export const EVENT_KINDS = [
   EVENT_WHEEL_END,
   EVENT_COAST_CANCEL,
   EVENT_AIM,
+  EVENT_MOTION,
+  EVENT_CAMERA,
   "command",
   "caps",
   EVENT_POINTER,
@@ -159,7 +166,7 @@ export type ErrorCode = (typeof ERROR_CODES)[number];
  * The optional features a host may have (SPEC §4), as its capabilities list
  * them ({@link Caps.has}). Everything else a host does.
  */
-export const FEATURES = ["passthrough", "hover", "count", "menu", "backdrop", "feedback"] as const;
+export const FEATURES = ["passthrough", "hover", "count", "menu", "backdrop", "feedback", "motion", "cells"] as const;
 /** One of {@link FEATURES}. */
 export type Feature = (typeof FEATURES)[number];
 

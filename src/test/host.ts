@@ -390,8 +390,8 @@ function estimateRows(s: Surface, cols: number): number {
  * each screen, and checks them as a host does (touchAreas, SPEC §9.6); no
  * finger reaches them.
  *
- * It speaks 0.11 and 0.12, in the version the query shares (0.12 without
- * one). In a 0.11 session a surface placed with pace=1 has its frequent
+ * It speaks 0.11, 0.12 and 0.13, in the version the query shares (0.13
+ * without one). In a 0.11 session a surface placed with pace=1 has its frequent
  * events paced by the program's answers, with one round out at a time
  * (SPEC §9.10): what it holds goes when a command's ack covers the round,
  * an a=ready's among them, and before anything else the host sends.

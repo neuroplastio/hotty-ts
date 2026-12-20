@@ -6,6 +6,7 @@ import { Control } from "./control.ts";
 import { encode } from "./encode.ts";
 import { HottyError, type Message } from "./messages.ts";
 import { readKey, SCROLL_ACTIONS, type Platform } from "./keys.ts";
+import type { Plan } from "./motion.ts";
 import { pack, unpack } from "./msgpack.ts";
 
 /**
@@ -159,7 +160,7 @@ export interface QueryOptions {
 /**
  * Asks whether the terminal is a hotty host that speaks a version this SDK
  * does ({@link VERSIONS}), fenced by Primary Device Attributes (SPEC §4):
- * `a=q:n=<n>:v=0.11,0.12`, lowest first. A host
+ * `a=q:n=<n>:v=0.11,0.12,0.13`, lowest first. A host
  * replies to the query, numbered n, before the DA1 answer every terminal
  * sends: its capabilities, or EVERSION when it speaks no version the query
  * lists.
@@ -219,6 +220,41 @@ function placementControl(surface: string, p: Placement): Control {
  */
 export function place(surface: string, placement: Placement, opts?: ReplyOptions): string {
   return command(placementControl(surface, placement), undefined, REPLY_ON_ERROR, opts);
+}
+
+/**
+ * Sends a document that a stage's views show (SPEC §5.6): `surface`, `cols`
+ * by `rows`, for the document `stage` has now. It is never placed and takes
+ * no input, and deltas change it as any document. A new document of the
+ * stage's needs its sources sent again. Ask for the feature `motion` first
+ * (`caps.has("motion")`). Answered on error (`q=1`).
+ */
+export function source(surface: string, stage: string, cols: number, rows: number, html: string, opts?: ReplyOptions): string {
+  const ctl = new Control([["a", "doc"], ["s", surface], ["c", cols], ["r", rows], ["source", stage]]);
+  return command(ctl, html, REPLY_ON_ERROR, opts);
+}
+
+/**
+ * Declares a surface that is a region of the terminal's own cells (SPEC
+ * §5.6). {@link place} puts it at the cursor, with rows given, and a
+ * stage's view shows it live ({@link StageView.cells}). What is in the
+ * cells is the program's ordinary output. Ask for the feature `cells` first
+ * (`caps.has("cells")`). Answered on error (`q=1`).
+ */
+export function cells(surface: string, opts?: ReplyOptions): string {
+  return command(new Control([["a", "cells"], ["s", surface]]), undefined, REPLY_ON_ERROR, opts);
+}
+
+/**
+ * Places `surface` as the stage, showing `plan` in place of its document
+ * (SPEC §5.6), and leaves the cursor where it was. Write it with the cursor
+ * at the top left of the alternate screen. It is checked whole: on EINVAL
+ * the plan before stands. The program answers each motion event with the
+ * next plan, whose `ack` is the event's target. Answered on error (`q=1`).
+ */
+export function motion(surface: string, cols: number, rows: number, plan: Plan, opts?: ReplyOptions): string {
+  const ctl = new Control([["a", "place"], ["s", surface], ["c", cols], ["r", rows], ["C", 1], ["motion", 1]]);
+  return command(ctl, pack(plan), REPLY_ON_ERROR, opts);
 }
 
 /**

@@ -6,6 +6,7 @@
 import { CAPS, DETAIL, ERROR, HIT } from "./bodies.ts";
 import { BUTTON_PRIMARY, type ErrorCode, type EventKind, type Feature } from "./constants.ts";
 import { readBody, unpack } from "./msgpack.ts";
+import type { Camera } from "./motion.ts";
 
 const decoder = new TextDecoder();
 
@@ -352,7 +353,7 @@ const STEPPED = new Set<string>(["click", "press", "auxclick", "contextmenu"]);
 // The kinds of a drag.
 const DRAGS = new Set<string>(["dragstart", "drag", "dragend"]);
 // The fields that are a Vec2: two floats.
-const PAIRS = ["translation", "velocity", "origin", "offset"];
+const PAIRS = ["translation", "velocity", "origin", "offset", "travel"];
 
 /**
  * What the user did in a surface (SPEC §9). Its detail is read by its kind
@@ -381,6 +382,7 @@ export class Event {
     // decode (SDK.md §3.9).
     if (d && DRAGS.has(this.kind) && (d.pts as number[][] | undefined)?.some((p) => p.length !== 3)) d = undefined;
     if (d && PAIRS.some((k) => d![k] !== undefined && (d![k] as number[]).length !== 2)) d = undefined;
+    if (d?.camera !== undefined && (d.camera as number[]).length !== 3) d = undefined;
     this.#d = d;
   }
 
@@ -405,11 +407,13 @@ export class Event {
 
   /**
    * The control's revision (SPEC §6.4) in a change, an input or a caret
-   * event: what {@link setField} sends back as `rev`.
+   * event: what {@link setField} sends back as `rev`. In a motion or a
+   * camera event, the revision of the plan it came from (SPEC §9.12): one
+   * older than the program's last is of a plan it has replaced.
    */
   rev(): number | undefined {
     const k = this.kind;
-    return k === "change" || k === "input" || k === "caret" ? (this.#d?.rev as number | undefined) : undefined;
+    return k === "change" || k === "input" || k === "caret" || k === "motion" || k === "camera" ? (this.#d?.rev as number | undefined) : undefined;
   }
 
   /**
@@ -531,6 +535,32 @@ export class Event {
   to(): string {
     const k = this.kind;
     return k === "dragend" || k === "gestureend" || k === "wheelend" || k === "aim" ? ((this.#d?.to as string | undefined) ?? "") : "";
+  }
+
+  /**
+   * How far the gesture that committed a motion went, in CSS pixels: none
+   * for a tap (SPEC §9.12).
+   */
+  travel(): Vec2 | undefined {
+    return this.kind === "motion" ? this.#pair("travel") : undefined;
+  }
+
+  /**
+   * The reorder action of the view a motion dropped its view on, "" for a
+   * motion that is no drop (SPEC §9.12); undefined for another kind.
+   */
+  drop(): string | undefined {
+    return this.kind === "motion" ? (this.#d?.drop as string | undefined) : undefined;
+  }
+
+  /**
+   * A motion stage's camera where the user has it, as a {@link Pose} takes
+   * it: [0, 0, 1] in a motion of a plan without one (SPEC §9.12). A
+   * motion's and a camera event's.
+   */
+  camera(): Camera | undefined {
+    const c = this.kind === "motion" || this.kind === "camera" ? (this.#d?.camera as number[] | undefined) : undefined;
+    return c && [c[0]!, c[1]!, c[2]!];
   }
 
   #pair(field: string): Vec2 | undefined {
@@ -726,7 +756,7 @@ const isEmpty = (v: unknown): boolean => {
  * the SDK does not know is in raw.
  */
 export class Caps {
-  /** The protocol version the host answers in (SPEC §4): "0.11" or "0.12", for a host this SDK uses (VERSIONS). */
+  /** The protocol version the host answers in (SPEC §4): "0.11", "0.12" or "0.13", for a host this SDK uses (VERSIONS). */
   readonly v: string | undefined;
   /** A cell's size in CSS pixels (SPEC §5.3); undefined when the host did not say. */
   readonly cellCss: { w: number; h: number } | undefined;
@@ -770,7 +800,8 @@ export class Caps {
 
   /**
    * Whether the host has an optional feature (SPEC §4): `passthrough`,
-   * `hover`, `count`, `menu` or `backdrop`. Everything else a host does.
+   * `hover`, `count`, `menu`, `backdrop`, `feedback`, `motion` or `cells`.
+   * Everything else a host does.
    */
   has(feature: Feature | (string & {})): boolean {
     return this.features.includes(feature);

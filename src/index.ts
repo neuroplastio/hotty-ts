@@ -38,6 +38,7 @@ export * from "./constants.ts";
 export { Control, type ControlLike, type Pair } from "./control.ts";
 export { encode, cleanValue, type EncodeOptions } from "./encode.ts";
 export * from "./commands.ts";
+export type * from "./motion.ts";
 export { Acks, ackOf, withAck } from "./acks.ts";
 export { validName, surfaceName } from "./names.ts";
 export { DEFAULT_MAX, Decoder, type Fed, type Result } from "./decoder.ts";
