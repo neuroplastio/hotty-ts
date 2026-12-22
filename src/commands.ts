@@ -606,6 +606,64 @@ export function touch(areas: readonly TouchArea[] = [], opts?: ReplyOptions): st
 }
 
 /**
+ * A rectangle of the screen's cells where the program takes input itself
+ * ({@link zones}, SPEC §9.13): a finger's swipe, two fingers' gesture, and
+ * the wheel with the modifiers held that `wheel` lists.
+ */
+export interface Zone {
+  /** Names the zone in its events' `t`: 1 to 64 of A-Z, a-z, 0-9, `_` and `-`, unique in the list. */
+  id: string;
+  /** The first column it covers, counted from 0 at the screen's left. */
+  c: number;
+  /** The first row it covers, counted from 0 at the screen's top. */
+  r: number;
+  /** The columns it spans, at least 1. */
+  w: number;
+  /** The rows it spans, at least 1. */
+  h: number;
+  /** A finger that begins here swipes: swipestart, swipe and swipeend. */
+  swipe?: boolean;
+  /** Two fingers that land here are a gesture (SPEC §9.8). */
+  gesture?: boolean;
+  /**
+   * The modifier masks (MOD_SHIFT | MOD_ALT | MOD_CTRL | MOD_SUPER, 1 to
+   * 15) whose wheel comes here (SPEC §9.9) rather than to the terminal's
+   * mouse report, each exactly: [MOD_SUPER] takes Super alone.
+   */
+  wheel?: readonly number[];
+}
+
+/** How many zones an `a=zones` may name (SPEC §9.13). A body with more is EINVAL. */
+export const ZONES_MAX = 256;
+
+/**
+ * Names the screen's cells where the program takes a swipe, a gesture or a
+ * modified wheel itself (SPEC §9.13), sent as events with the zone's id in
+ * `t` and no surface. Only for a host whose capabilities list
+ * FEATURE_ZONES, which a 0.13 answer may; a touchpad's own swipe comes to a
+ * zone only with FEATURE_PAD_SWIPE as well.
+ *
+ * The list replaces the last whole, per screen as {@link touch}'s areas
+ * are: leaving the alternate screen drops its zones, a full reset drops
+ * both, and `zones()` leaves none. Where zones overlap, the last that asks
+ * for an input takes it. The host checks the list, and a bad one is EINVAL
+ * and changes nothing. Keep to {@link ZONES_MAX} zones.
+ */
+export function zones(areas: readonly Zone[] = [], opts?: ReplyOptions): string {
+  if (areas.length === 0) return command(new Control([["a", "zones"]]), undefined, NO_REPLY, opts);
+  const body = {
+    areas: areas.map((z) => {
+      const o: Record<string, unknown> = { id: z.id, c: z.c, r: z.r, w: z.w, h: z.h };
+      if (z.swipe) o.swipe = true;
+      if (z.gesture) o.gesture = true;
+      if (z.wheel && z.wheel.length > 0) o.wheel = [...z.wheel];
+      return o;
+    }),
+  };
+  return command(new Control([["a", "zones"]]), pack(body), NO_REPLY, opts);
+}
+
+/**
  * A change to a control the user may be changing (SPEC §6.4): the control's
  * `rev` it is made against, and the fields to change, each absent unless
  * given, so that an empty `value` or `text` and a position 0 are sent.

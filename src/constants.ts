@@ -81,6 +81,12 @@ export const EVENT_GESTURE_START = "gesturestart";
 export const EVENT_GESTURE = "gesture";
 /** The event kind for the end of a gesture (SPEC §9.8). */
 export const EVENT_GESTURE_END = "gestureend";
+/** The event kind for the start of a finger's swipe in a zone, at zero (SPEC §9.13). */
+export const EVENT_SWIPE_START = "swipestart";
+/** The event kind for a zone's swipe moving, from its start (SPEC §9.13). */
+export const EVENT_SWIPE = "swipe";
+/** The event kind for the end of a zone's swipe, at the lift or cut (SPEC §9.13). */
+export const EVENT_SWIPE_END = "swipeend";
 /** The event kind for the wheel over an element that takes it (SPEC §9.9). */
 export const EVENT_WHEEL = "wheel";
 /** The event kind for a wheel's rest over an element the host moves (SPEC §9.11). */
@@ -144,6 +150,9 @@ export const EVENT_KINDS = [
   EVENT_GESTURE_START,
   EVENT_GESTURE,
   EVENT_GESTURE_END,
+  EVENT_SWIPE_START,
+  EVENT_SWIPE,
+  EVENT_SWIPE_END,
   EVENT_WHEEL,
   EVENT_WHEEL_END,
   EVENT_COAST_CANCEL,
@@ -166,7 +175,11 @@ export type ErrorCode = (typeof ERROR_CODES)[number];
  * The optional features a host may have (SPEC §4), as its capabilities list
  * them ({@link Caps.has}). Everything else a host does.
  */
-export const FEATURES = ["passthrough", "hover", "count", "menu", "backdrop", "feedback", "motion", "cells"] as const;
+export const FEATURES = ["passthrough", "hover", "count", "menu", "backdrop", "feedback", "motion", "cells", "zones", "padswipe"] as const;
+/** The feature a host lists when it takes `a=zones` (SPEC §4, §9.13); only in a 0.13 answer. */
+export const FEATURE_ZONES = "zones";
+/** The feature a host lists when a touchpad's swipe goes to a zone directly (SPEC §4, §9.13). */
+export const FEATURE_PAD_SWIPE = "padswipe";
 /** One of {@link FEATURES}. */
 export type Feature = (typeof FEATURES)[number];
 

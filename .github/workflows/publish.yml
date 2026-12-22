@@ -28,13 +28,16 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 20
     env:
-      # The spec's conformance vectors, which the gate checks the copy against.
+      # The spec's conformance vectors, which the gate checks the copy against:
+      # the commit test/testdata/vectors.json was copied from, whose input
+      # zones (SPEC §9.13) are not yet in a tag.
       HOTTY_DIR: ${{ github.workspace }}/.hotty
     steps:
       - uses: actions/checkout@v7
       - uses: actions/checkout@v7
         with:
           repository: neuroplastio/hotty
+          ref: 332ed55942efed759dc56f47a1af4e865943bc6d
           path: .hotty
       # Node, npm and Bun as mise.toml pins them.
       - uses: jdx/mise-action@v4

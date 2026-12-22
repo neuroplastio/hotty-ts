@@ -121,6 +121,19 @@ with `touch([{ c, r, w, h, drag: "x" }])`, so that a finger drags it too
 screen: it sends them again when what it drew moves, the size changes or it
 switches screens, and `touch()` when it ends.
 
+A program that takes input over its own cells, with no surface, names them
+with `zones([{ id, c, r, w, h, swipe?, gesture?, wheel? }])` when the host
+lists `caps.has(FEATURE_ZONES)` (SPEC §9.13), kept per screen as `touch`'s
+areas are, and `zones()` when it ends. Its events have the zone's `id` as
+`target` and no `surface`: a finger that begins in a `swipe` zone is a
+`swipestart`, `swipe` and `swipeend` (`EVENT_SWIPE_START`, …) whose `c()` and
+`r()` stay the cell it began in and whose `translation()` is the finger's
+since then, signed; a `gesture` zone takes two fingers as `data-on="gesture"`
+does; and `wheel: [MOD_SUPER]` takes the wheel with Super held, and only
+Super, from the terminal's mouse report. A `swipeend` or `gestureend` with
+`cut()` was ended by the host, its zone gone among the reasons. A touchpad's
+own swipe comes to a zone only with `caps.has(FEATURE_PAD_SWIPE)` as well.
+
 A program that completes what the user is typing changes the field in place
 with `setField(surface, id, { rev, text, from, to })` (SPEC §6.4), rather than
 swapping in a new element. `rev` is the one the last `input` or `change`
@@ -288,7 +301,7 @@ none)` follow the device that draws the surface, and the program hears
 nothing of them (SDK.md §4.8). What the program hears follows the input:
 
 - **The kind of pointer.** `pointer()` on a click, press, contextmenu,
-  dragstart, gesturestart and wheel is `POINTER_MOUSE`, `POINTER_PEN`,
+  dragstart, gesturestart, wheel and a zone's swipe is `POINTER_MOUSE`, `POINTER_PEN`,
   `POINTER_TOUCH` or a later kind as it came, and `""` from the keyboard;
   `pointerKind(k)` takes a kind as a program does, an unknown one as the
   mouse. A `pointer` event (`EVENT_POINTER`) says the user changed kinds,

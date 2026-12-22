@@ -347,7 +347,9 @@ export interface Link {
 
 // The kinds whose detail carries mods, and those that carry pointer (SPEC §9).
 const MODS = new Set<string>(["click", "press", "contextmenu", "auxclick", "dragstart", "drag", "dragend", "gesturestart", "wheel", "move"]);
-const POINTERS = new Set<string>(["click", "press", "contextmenu", "dragstart", "gesturestart", "wheel", "move", "pointer"]);
+const POINTERS = new Set<string>(["click", "press", "contextmenu", "dragstart", "gesturestart", "wheel", "move", "pointer", "swipestart", "swipe", "swipeend"]);
+const SWIPES = new Set<string>(["swipestart", "swipe", "swipeend"]);
+const CELLS = new Set<string>(["contextmenu", "auxclick", "press", "swipestart", "swipe", "swipeend"]);
 // The kinds whose detail carries the pointer's step in t (SPEC §9, Steps).
 const STEPPED = new Set<string>(["click", "press", "auxclick", "contextmenu"]);
 // The kinds of a drag.
@@ -364,7 +366,7 @@ export class Event {
   readonly surface: string;
   /** One of {@link EventKind}, or a kind this SDK does not know, as it came. */
   readonly kind: EventKind | (string & {});
-  /** The id of the element that reported; empty where the host sends no `t` (SPEC §9). */
+  /** The id of the element that reported, or a zone's (SPEC §9.13); empty where the host sends no `t` (SPEC §9). */
   readonly target: string;
   /** The event as it came. */
   readonly message: Message;
@@ -452,8 +454,8 @@ export class Event {
    * program takes as the mouse ({@link pointerKind}). Empty where the
    * detail has none: from the keyboard, on the events that follow a
    * dragstart or a gesturestart. On a click, a press, a contextmenu, a
-   * dragstart, a gesturestart, a wheel, a move and the terminal's pointer
-   * event.
+   * dragstart, a gesturestart, a wheel, a move, the terminal's pointer
+   * event and a zone's swipe.
    */
   pointer(): string {
     if (!POINTERS.has(this.kind)) return "";
@@ -472,10 +474,13 @@ export class Event {
 
   /**
    * Whether something other than the release or the lift ended the drag, a
-   * gesture, a hide or a new document among them (SPEC §9.1): a dragend's.
+   * gesture, a hide or a new document among them (SPEC §9.1): a dragend's;
+   * or the zone's swipe or gesture, its zone gone or the screen changed
+   * among them (SPEC §9.13): a swipeend's or a gestureend's.
    */
   cut(): boolean {
-    return this.kind === "dragend" && this.#d?.cut === true;
+    const k = this.kind;
+    return (k === "dragend" || k === "swipeend" || k === "gestureend") && this.#d?.cut === true;
   }
 
   /** A gesturestart's, gesture's or gestureend's centre and transform (SPEC §9.8); undefined when the detail has no c or r. */
@@ -504,12 +509,13 @@ export class Event {
   /**
    * How far, in CSS pixels: the pointer's from the press in a dragend, the
    * gesture's centre's from its start in a gestureend, the wheel's moves in
-   * a wheelend, a coast's to where it stopped in a coastcancel (SPEC §9.1,
-   * §9.8, §9.11).
+   * a wheelend, a coast's to where it stopped in a coastcancel, the finger's
+   * from its start in a zone's swipe, signed, zero again when it comes back
+   * (SPEC §9.1, §9.8, §9.11, §9.13).
    */
   translation(): Vec2 | undefined {
     const k = this.kind;
-    return k === "dragend" || k === "gestureend" || k === "wheelend" || k === "coastcancel" ? this.#pair("translation") : undefined;
+    return k === "dragend" || k === "gestureend" || k === "wheelend" || k === "coastcancel" || SWIPES.has(k) ? this.#pair("translation") : undefined;
   }
 
   /** How fast the pointer moved when a drag was let go, in CSS pixels per millisecond (SPEC §9.1): a dragend's. */
@@ -517,7 +523,11 @@ export class Event {
     return this.kind === "dragend" ? this.#pair("velocity") : undefined;
   }
 
-  /** Where a gesture's centre was at its start, from the top left of the element's border box (SPEC §9.8): a gestureend's. */
+  /**
+   * Where a gesture's centre was at its start, from the top left of the
+   * element's border box, or of the screen for a zone's (SPEC §9.8,
+   * §9.13): a gestureend's.
+   */
   origin(): Vec2 | undefined {
     return this.kind === "gestureend" ? this.#pair("origin") : undefined;
   }
@@ -579,16 +589,18 @@ export class Event {
     return k === "auxclick" || k === "press" ? (this.#d?.button as number | undefined) : undefined;
   }
 
-  /** The pointer's column on a contextmenu, at an auxclick's release, and on a press where present. */
+  /**
+   * The pointer's column on a contextmenu, at an auxclick's release, and on
+   * a press where present; a zone's swipe's screen column where it began,
+   * the same through to its end (SPEC §9.13).
+   */
   c(): number | undefined {
-    const k = this.kind;
-    return k === "contextmenu" || k === "auxclick" || k === "press" ? (this.#d?.c as number | undefined) : undefined;
+    return CELLS.has(this.kind) ? (this.#d?.c as number | undefined) : undefined;
   }
 
   /** The pointer's row, in the same events as {@link Event.c}. */
   r(): number | undefined {
-    const k = this.kind;
-    return k === "contextmenu" || k === "auxclick" || k === "press" ? (this.#d?.r as number | undefined) : undefined;
+    return CELLS.has(this.kind) ? (this.#d?.r as number | undefined) : undefined;
   }
 
   /** A link's href and, when available, its url, on click or auxclick. */
@@ -800,7 +812,7 @@ export class Caps {
 
   /**
    * Whether the host has an optional feature (SPEC §4): `passthrough`,
-   * `hover`, `count`, `menu`, `backdrop`, `feedback`, `motion` or `cells`.
+   * `hover`, `count`, `menu`, `backdrop`, `feedback`, `motion`, `cells`, `zones` or `padswipe`.
    * Everything else a host does.
    */
   has(feature: Feature | (string & {})): boolean {

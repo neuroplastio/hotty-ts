@@ -39,6 +39,8 @@ const DRAG: Type = {
 };
 const GESTURE: Type = { c: "int", r: "int", x: "int", y: "int", fingers: "int", scale: "float", rotation: "float", angle: "float" };
 
+const SWIPE: Type = { c: "int", r: "int", pointer: "str", translation: ["float"] };
+
 /** Each kind's detail; a kind not here carries none a program reads. */
 export const DETAIL: ReadonlyMap<string, Type> = new Map([
   ["click", { value: "str", href: "str", url: "str", area: AREA, mods: "int", count: "int", pointer: "str", x: "int", y: "int" }],
@@ -55,7 +57,10 @@ export const DETAIL: ReadonlyMap<string, Type> = new Map([
   ["dragend", { ...DRAG, cut: "bool", translation: ["float"], velocity: ["float"], to: "str" }],
   ["gesturestart", { ...GESTURE, mods: "int", pointer: "str" }],
   ["gesture", GESTURE],
-  ["gestureend", { ...GESTURE, translation: ["float"], origin: ["float"], to: "str" }],
+  ["gestureend", { ...GESTURE, translation: ["float"], origin: ["float"], to: "str", cut: "bool" }],
+  ["swipestart", SWIPE],
+  ["swipe", SWIPE],
+  ["swipeend", { ...SWIPE, cut: "bool" }],
   ["wheel", { dx: "float", dy: "float", c: "int", r: "int", x: "int", y: "int", mods: "int", pointer: "str", precise: "bool", offset: ["float"] }],
   ["wheelend", { translation: ["float"], to: "str" }],
   ["coastcancel", { translation: ["float"] }],

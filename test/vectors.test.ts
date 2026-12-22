@@ -166,6 +166,8 @@ function build(b: Any): string {
       return hotty.setField(a.surface, a.target, a.change, ro);
     case "touch":
       return hotty.touch(a.areas, ro);
+    case "zones":
+      return hotty.zones(a.areas, ro);
     case "sync":
       return hotty.sync(...a.commands.map(build));
   }
