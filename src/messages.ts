@@ -518,9 +518,13 @@ export class Event {
     return k === "dragend" || k === "gestureend" || k === "wheelend" || k === "coastcancel" || SWIPES.has(k) ? this.#pair("translation") : undefined;
   }
 
-  /** How fast the pointer moved when a drag was let go, in CSS pixels per millisecond (SPEC §9.1): a dragend's. */
+  /**
+   * How fast the pointer moved when a drag or a zone's swipe was let go, in
+   * CSS pixels per millisecond (SPEC §9.1, §9.13): a dragend's, and a
+   * swipeend's from a host that can tell, unless it was cut.
+   */
   velocity(): Vec2 | undefined {
-    return this.kind === "dragend" ? this.#pair("velocity") : undefined;
+    return this.kind === "dragend" || this.kind === "swipeend" ? this.#pair("velocity") : undefined;
   }
 
   /**

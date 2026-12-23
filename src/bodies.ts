@@ -60,7 +60,7 @@ export const DETAIL: ReadonlyMap<string, Type> = new Map([
   ["gestureend", { ...GESTURE, translation: ["float"], origin: ["float"], to: "str", cut: "bool" }],
   ["swipestart", SWIPE],
   ["swipe", SWIPE],
-  ["swipeend", { ...SWIPE, cut: "bool" }],
+  ["swipeend", { ...SWIPE, cut: "bool", velocity: ["float"] }],
   ["wheel", { dx: "float", dy: "float", c: "int", r: "int", x: "int", y: "int", mods: "int", pointer: "str", precise: "bool", offset: ["float"] }],
   ["wheelend", { translation: ["float"], to: "str" }],
   ["coastcancel", { translation: ["float"] }],
