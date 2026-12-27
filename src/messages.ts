@@ -577,6 +577,17 @@ export class Event {
     return c && [c[0]!, c[1]!, c[2]!];
   }
 
+  /**
+   * What has a motion stage's camera, in a camera event (SPEC §9.12):
+   * "held" while the user holds it, "coast" while it moves on by itself,
+   * "rest" otherwise, or a later value as it came. A plan that answers a
+   * camera event is best sent at "rest". Undefined from a host from before
+   * it, and for a wheel whose stop the host can't tell: go by a pause.
+   */
+  phase(): string | undefined {
+    return this.kind === "camera" ? (this.#d?.phase as string | undefined) : undefined;
+  }
+
   #pair(field: string): Vec2 | undefined {
     const v = this.#d?.[field] as number[] | undefined;
     return v === undefined ? undefined : { x: v[0]!, y: v[1]! };

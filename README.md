@@ -386,8 +386,9 @@ if (m.event.kind === "motion" && m.event.rev() === plan.rev) {
 ```
 
 A motion event has `rev()`, `travel()`, `drop()` and `camera()`, and a camera
-event, while the user pans or zooms a pose with a `camera`, `rev()` and
-`camera()`. The test host has neither feature: a program under test gets its
+event, while the user pans or zooms a pose with a `camera`, `rev()`,
+`camera()` and `phase()`: `"held"`, `"coast"` or `"rest"`. Send a plan that
+answers one at `"rest"`, or by a pause where the host names no phase. The test host has neither feature: a program under test gets its
 fallback.
 
 ## Examples

@@ -295,6 +295,7 @@ function eventView(e: hotty.Event) {
     travel: pair(e.travel()),
     drop: nul(e.drop()),
     camera: nul(e.camera()),
+    phase: nul(e.phase()),
     wheel: w ? { ...w, x: nul(w.x), y: nul(w.y) } : null,
     view: view ? { areas: view.areas, at_end: view.atEnd } : null,
     command: cmd ? { name: cmd.name, key: cmd.key, text: cmd.text ?? "", has_text: cmd.text !== undefined, times: cmd.times } : null,
