@@ -476,11 +476,12 @@ export class Event {
    * Whether something other than the release or the lift ended the drag, a
    * gesture, a hide or a new document among them (SPEC §9.1): a dragend's;
    * or the zone's swipe or gesture, its zone gone or the screen changed
-   * among them (SPEC §9.13): a swipeend's or a gestureend's.
+   * among them (SPEC §9.13): a swipeend's or a gestureend's; or a camera
+   * is at rest because its input was cancelled, not let go (SPEC §9.12).
    */
   cut(): boolean {
     const k = this.kind;
-    return (k === "dragend" || k === "swipeend" || k === "gestureend") && this.#d?.cut === true;
+    return (k === "dragend" || k === "swipeend" || k === "gestureend" || k === "camera") && this.#d?.cut === true;
   }
 
   /** A gesturestart's, gesture's or gestureend's centre and transform (SPEC §9.8); undefined when the detail has no c or r. */

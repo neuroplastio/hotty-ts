@@ -66,7 +66,7 @@ export const DETAIL: ReadonlyMap<string, Type> = new Map([
   ["coastcancel", { translation: ["float"] }],
   ["aim", { to: "str" }],
   ["motion", { rev: "int", travel: ["float"], drop: "str", camera: ["float"] }],
-  ["camera", { rev: "int", camera: ["float"], phase: "str" }],
+  ["camera", { rev: "int", camera: ["float"], phase: "str", cut: "bool" }],
   ["hover", { c: "int", r: "int", out: "bool" }],
   ["move", { c: "int", r: "int", x: "int", y: "int", mods: "int", pointer: "str", out: "bool" }],
   ["view", { in: { "*": AREA }, end: "bool" }],
