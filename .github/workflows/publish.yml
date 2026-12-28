@@ -37,7 +37,7 @@ jobs:
       - uses: actions/checkout@v7
         with:
           repository: neuroplastio/hotty
-          ref: 0b0200c83fd363f34dc3de1ff53f6289af7b7d54
+          ref: 03c4cb31bdc9add3fd4a57b3268abef2b8e58028
           path: .hotty
       # Node, npm and Bun as mise.toml pins them.
       - uses: jdx/mise-action@v4
