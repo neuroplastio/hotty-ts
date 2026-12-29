@@ -26,6 +26,19 @@ test("the SDK speaks 0.11, 0.12 and 0.13, lowest first, as its query lists them"
   if (d.result === "complete") assert.equal(d.message.get("v"), "0.11,0.12,0.13");
 });
 
+// The features a host may list (SPEC §4; SDK.md §3.1).
+
+test("the features are SPEC §4's, each addition to 0.13 by its name", () => {
+  assert.deepEqual(
+    [...hotty.FEATURES],
+    ["passthrough", "hover", "count", "menu", "backdrop", "feedback", "motion", "cells", "zones", "padswipe", "parts", "keep"],
+  );
+  assert.deepEqual(
+    [hotty.FEATURE_ZONES, hotty.FEATURE_PAD_SWIPE, hotty.FEATURE_PARTS, hotty.FEATURE_KEEP],
+    ["zones", "padswipe", "parts", "keep"],
+  );
+});
+
 test("the detector takes a host that answers in 0.11, 0.12 or 0.13, and refuses 0.9 and 99.0", () => {
   const outcome = (v: string) => {
     const det = new Detector();

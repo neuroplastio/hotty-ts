@@ -175,11 +175,13 @@ export type ErrorCode = (typeof ERROR_CODES)[number];
  * The optional features a host may have (SPEC §4), as its capabilities list
  * them ({@link Caps.has}). Everything else a host does.
  */
-export const FEATURES = ["passthrough", "hover", "count", "menu", "backdrop", "feedback", "motion", "cells", "zones", "padswipe", "keep"] as const;
+export const FEATURES = ["passthrough", "hover", "count", "menu", "backdrop", "feedback", "motion", "cells", "zones", "padswipe", "parts", "keep"] as const;
 /** The feature a host lists when it takes `a=zones` (SPEC §4, §9.13); only in a 0.13 answer. */
 export const FEATURE_ZONES = "zones";
 /** The feature a host lists when a touchpad's swipe goes to a zone directly (SPEC §4, §9.13). */
 export const FEATURE_PAD_SWIPE = "padswipe";
+/** The feature a host lists when a stage moves parts of the live cells and of placed surfaces; with `cells` (SPEC §4, §9.14). */
+export const FEATURE_PARTS = "parts";
 /** The feature a host lists when a placement with `keep=1` holds the keyboard through a finger's or a pen's press elsewhere, not a mouse's (SPEC §4, §10.1). */
 export const FEATURE_KEEP = "keep";
 /** One of {@link FEATURES}. */
