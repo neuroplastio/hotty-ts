@@ -828,7 +828,7 @@ export class Caps {
 
   /**
    * Whether the host has an optional feature (SPEC §4): `passthrough`,
-   * `hover`, `count`, `menu`, `backdrop`, `feedback`, `motion`, `cells`, `zones` or `padswipe`.
+   * `hover`, `count`, `menu`, `backdrop`, `feedback`, `motion`, `cells`, `zones`, `padswipe` or `keep`.
    * Everything else a host does.
    */
   has(feature: Feature | (string & {})): boolean {

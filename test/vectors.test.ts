@@ -94,6 +94,7 @@ function placement(p: Any): hotty.Placement {
     keepCursor: p.keep_cursor,
     backdrop: p.backdrop,
     pace: p.pace,
+    keepKeyboard: p.keep_keyboard,
   };
 }
 

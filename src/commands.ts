@@ -111,8 +111,8 @@ export interface Placement {
    * that places a backdrop every frame says so every time. A host without
    * the feature `backdrop` (`caps.has("backdrop")`) ignores it and draws
    * the surface over the text, so a program asks first, and without it
-   * draws in cells instead. It is the last field but pace (SDK.md
-   * Appendix A), though `b` goes out after `z`.
+   * draws in cells instead. It is the last field but pace and
+   * keepKeyboard (SDK.md Appendix A), though `b` goes out after `z`.
    */
   backdrop?: boolean;
   /**
@@ -126,6 +126,20 @@ export interface Placement {
    * surface. It goes out after `v`; send it only in a 0.11 session.
    */
   pace?: boolean;
+  /**
+   * Lets the surface keep the keyboard through a finger's or a pen's
+   * press elsewhere (`keep=1`, SPEC §5.2, §10.1): while one of its text
+   * fields has the focus, such a press on another surface, or on what
+   * takes no focus, leaves the focus and the caret in the field, and a
+   * phone's on-screen keyboard in place. A mouse's press takes the
+   * keyboard as without it. The press is heard as without it, and another
+   * text field takes the focus as without it; send `blur` where such a
+   * press should take the keyboard. Like z and backdrop it belongs to the
+   * placement: placing the surface again without it ends it. It goes out
+   * whatever the host, after `pace`: a host without the feature `keep`
+   * (`caps.has(FEATURE_KEEP)`) ignores it.
+   */
+  keepKeyboard?: boolean;
 }
 
 // command encodes a command with its default quiet level and the options:
@@ -208,6 +222,7 @@ function placementControl(surface: string, p: Placement): Control {
   if (p.z) pairs.push(["z", p.z]);
   if (p.backdrop) pairs.push(["b", 1]);
   for (const [k, f] of [["p", p.press], ["f", p.fit], ["v", p.hover], ["pace", p.pace]] as const) if (f !== undefined) pairs.push([k, f ? 1 : 0]);
+  if (p.keepKeyboard) pairs.push(["keep", 1]);
   if (p.keepCursor) pairs.push(["C", 1]);
   return new Control(pairs);
 }

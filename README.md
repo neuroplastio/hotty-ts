@@ -107,6 +107,15 @@ placement, as `z` does, so a placement without it is above the cells. A
 host without the feature ignores it and draws the surface over the text:
 place one only where `caps.has("backdrop")`, and otherwise draw in cells.
 
+`keepKeyboard: true` lets a surface keep the keyboard through a finger's or
+a pen's press elsewhere (`keep=1`, SPEC §5.2, §10.1): while one of its text
+fields has the focus, such a press on another surface, or on what takes no
+focus, leaves the focus and the caret where they are, and a phone's
+on-screen keyboard in place. A mouse's press takes the keyboard as without
+it. It belongs to the placement too, and goes out whatever the host: one
+without the feature (`caps.has(FEATURE_KEEP)`) ignores it. Send `blur`
+where such a press should take the keyboard.
+
 A reply to a delta names the op that failed by its index (`reply.op`). A
 program that can do things sends them as a menu tree (`menu`), shows the
 level its keys reach (`menuShow(["space", "f"])`) and hides it (`menuHide`),
